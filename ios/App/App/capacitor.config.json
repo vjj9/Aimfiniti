@@ -1,0 +1,31 @@
+{
+	"appId": "app.aimfiniti.goals",
+	"appName": "aimfiniti",
+	"webDir": "dist",
+	"backgroundColor": "#F6F7F9",
+	"server": {
+		"androidScheme": "https",
+		"iosScheme": "capacitor"
+	},
+	"ios": {
+		"contentInset": "automatic",
+		"preferredContentMode": "mobile",
+		"scrollEnabled": true
+	},
+	"android": {
+		"allowMixedContent": false,
+		"captureInput": true
+	},
+	"plugins": {
+		"StatusBar": {
+			"overlaysWebView": false,
+			"style": "LIGHT",
+			"backgroundColor": "#F6F7F9"
+		}
+	},
+	"packageClassList": [
+		"AppPlugin",
+		"HapticsPlugin",
+		"StatusBarPlugin"
+	]
+}

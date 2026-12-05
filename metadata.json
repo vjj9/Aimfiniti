@@ -1,0 +1,6 @@
+{
+  "name": "Wayline — Local Goal & Daily Alignment",
+  "description": "A 100% on-device, privacy-first goal and daily task tracker enforcing Daily to Weekly, Monthly, Long-Term, and Life Compass Pillar alignment with Low-Energy Mode and voice capture.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}

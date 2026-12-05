@@ -1,0 +1,57 @@
+# Dependencies & lock caches
+node_modules/
+.npm/
+.pnp/
+.pnp.js
+
+# Web / Vite / PWA build artifacts
+dist/
+dev-dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Native iOS (Xcode / CocoaPods / Fastlane)
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+**/xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcuserstate
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Native Android (Gradle / Signing / Android Studio)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+
+# Capacitor synced web copies (regenerated via `npm run mobile:sync`)
+android/app/src/main/assets/public/
+ios/App/App/public/
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

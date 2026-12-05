@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">aimfiniti</string>
+    <string name="title_activity_main">aimfiniti</string>
+    <string name="package_name">app.aimfiniti.goals</string>
+    <string name="custom_url_scheme">app.aimfiniti.goals</string>
+</resources>
