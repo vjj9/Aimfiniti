@@ -25,14 +25,18 @@ workflows:
       node: 22
       xcode: latest
       cocoapods: default
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: app.aimfiniti.goals
       vars:
         XCODE_WORKSPACE: "ios/App/App.xcworkspace"
         XCODE_SCHEME: "App"
         BUNDLE_ID: "app.aimfiniti.goals"
     scripts:
+      - name: Initialize keychain and fetch/create iOS App Store signing files
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create
+          keychain add-certificates
       - name: Install npm dependencies
         script: npm ci
       - name: Build web bundle and sync Capacitor iOS
