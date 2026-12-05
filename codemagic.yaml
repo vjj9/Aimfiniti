@@ -1,0 +1,100 @@
+workflows:
+  web-ci:
+    name: aimfiniti — Web & TypeScript Check
+    max_build_duration: 15
+    instance_type: linux_x2
+    environment:
+      node: 22
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: TypeScript lint check
+        script: npm run lint
+      - name: Build production web & PWA bundle
+        script: npm run build
+    artifacts:
+      - dist/**
+
+  ios-release:
+    name: aimfiniti — iOS App Store / TestFlight
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: aimfiniti_asc
+    environment:
+      node: 22
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: app.aimfiniti.goals
+      vars:
+        XCODE_WORKSPACE: "ios/App/App.xcworkspace"
+        XCODE_SCHEME: "App"
+        BUNDLE_ID: "app.aimfiniti.goals"
+    scripts:
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Build web bundle and sync Capacitor iOS
+        script: |
+          npm run build
+          npx cap sync ios
+      - name: Install CocoaPods dependencies
+        script: |
+          cd ios/App
+          pod install
+      - name: Apply Codemagic code signing profiles
+        script: xcode-project use-profiles --project ios/App/App.xcodeproj
+      - name: Increment iOS build number
+        script: |
+          cd ios/App
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
+          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+      - name: Build signed IPA for App Store
+        script: |
+          xcode-project build-ipa \
+            --workspace "$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false
+
+  android-release:
+    name: aimfiniti — Android Google Play Release
+    max_build_duration: 45
+    instance_type: linux_x2
+    environment:
+      node: 22
+      java: 21
+      android_signing:
+        - aimfiniti_keystore
+      groups:
+        - google_play
+      vars:
+        PACKAGE_NAME: "app.aimfiniti.goals"
+    scripts:
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Build web bundle and sync Capacitor Android
+        script: |
+          npm run build
+          npx cap sync android
+      - name: Build signed Android App Bundle (AAB)
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease
+    artifacts:
+      - android/app/build/outputs/bundle/release/*.aab
+      - android/app/build/outputs/mapping/release/mapping.txt
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true

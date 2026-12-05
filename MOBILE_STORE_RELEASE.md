@@ -38,3 +38,15 @@ npm run mobile:sync
 - **Tactile Haptics (`@capacitor/haptics`):** Gentle native haptics on goal completion, Low-Energy Mode toggling, and voice goal locking.
 - **Adaptive Status Bar (`@capacitor/status-bar`):** Automatically matches the system status bar color to Standard Mode (`#F6F7F9`) and Low-Energy Mode (`#F2F6F4`).
 - **Android Hardware Back Button (`@capacitor/app`):** Closes open sheets/modals or navigates back to the Today screen cleanly instead of exiting abruptly.
+
+---
+
+## 3. Automated Cloud Builds with Codemagic (`codemagic.yaml`)
+
+This repository includes a ready-to-use `codemagic.yaml` with three workflows (`web-ci`, `ios-release`, and `android-release`) so you can build and publish to TestFlight and Google Play without needing a local Mac.
+
+Configure these three items in your **Codemagic Dashboard** (never commit keys to Git):
+
+1. **iOS App Store Connect Integration:** In Codemagic Team Settings → Integrations, add your App Store Connect API key and name the integration `aimfiniti_asc`.
+2. **Android Keystore:** In Codemagic Code Signing Identities → Android keystores, upload your release `.jks`/`.keystore` file with reference name `aimfiniti_keystore` (wired automatically in `android/app/build.gradle`).
+3. **Google Play Credentials:** In Codemagic Environment Variables, create a group named `google_play` with variable `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` containing your Google Play service account JSON.
