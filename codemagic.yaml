@@ -107,8 +107,9 @@ workflows:
             fi
           fi
 
-          echo "Final Profiles in folder:"
-          ls -la ~/Library/MobileDevice/Provisioning\ Profiles/
+          echo "Final Profiles in Xcode & MobileDevice folders:"
+          ls -la ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles/ 2>/dev/null || true
+          ls -la ~/Library/MobileDevice/Provisioning\ Profiles/ 2>/dev/null || true
 
       - name: Build web app
         script: |
@@ -177,13 +178,14 @@ workflows:
           find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' "s/MARKETING_VERSION = .*;/MARKETING_VERSION = $VERSION_NAME;/g" {} +
           find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' "s/CURRENT_PROJECT_VERSION = .*;/CURRENT_PROJECT_VERSION = $BUILD_NUMBER;/g" {} +
 
-          # Inspect the Provisioning Profile to verify matching bundle ID
+          # Inspect the Provisioning Profile (supports both Xcode 16+/27 UserData and legacy MobileDevice paths)
           echo "--- Inspecting Provisioning Profile ---"
-          PROFILE_PATH=$(find ~/Library/MobileDevice/Provisioning\ Profiles -name "*.mobileprovision" | head -n 1)
+          PROFILE_PATH=$(find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles ~/Library/MobileDevice/Provisioning\ Profiles -name "*.mobileprovision" 2>/dev/null | head -n 1 || true)
           if [ -n "$PROFILE_PATH" ]; then
+            echo "Found profile: $PROFILE_PATH"
             security cms -D -i "$PROFILE_PATH" | grep -A 1 "application-identifier" || echo "Could not read ID from profile"
           else
-            echo "❌ No provisioning profile found!"
+            echo "❌ No provisioning profile found in Xcode UserData or MobileDevice directories!"
             exit 1
           fi
           echo "---------------------------------------"
