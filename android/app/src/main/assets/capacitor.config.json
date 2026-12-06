@@ -17,6 +17,9 @@
 		"captureInput": true
 	},
 	"plugins": {
+		"LocalNotifications": {
+			"iconColor": "#0D9488"
+		},
 		"StatusBar": {
 			"overlaysWebView": false,
 			"style": "LIGHT",

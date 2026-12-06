@@ -7,21 +7,27 @@ import {
   Heart,
   Home,
   Mountain,
+  Sparkles,
   Sprout,
   Sun,
+  Sunrise,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { PillarIconName } from '../types/goals';
 
 export const PILLAR_ICON_OPTIONS: Array<{ name: PillarIconName; label: string }> = [
   { name: 'heart', label: 'Vitality' },
+  { name: 'sunrise', label: 'Spirituality' },
   { name: 'briefcase', label: 'Craft' },
-  { name: 'home', label: 'Home' },
+  { name: 'users', label: 'Family' },
   { name: 'wallet', label: 'Finance' },
-  { name: 'feather', label: 'Creative' },
-  { name: 'book', label: 'Learning' },
-  { name: 'compass', label: 'Direction' },
   { name: 'sprout', label: 'Growth' },
+  { name: 'book', label: 'Learning' },
+  { name: 'feather', label: 'Creative' },
+  { name: 'sparkles', label: 'Mindfulness' },
+  { name: 'home', label: 'Home' },
+  { name: 'compass', label: 'Direction' },
   { name: 'sun', label: 'Rest' },
   { name: 'mountain', label: 'Adventure' },
 ];
@@ -63,6 +69,12 @@ export const PillarIcon: React.FC<PillarIconProps> = ({
       return <Sprout {...props} />;
     case 'sun':
       return <Sun {...props} />;
+    case 'sunrise':
+      return <Sunrise {...props} />;
+    case 'sparkles':
+      return <Sparkles {...props} />;
+    case 'users':
+      return <Users {...props} />;
     case 'mountain':
       return <Mountain {...props} />;
     case 'compass':

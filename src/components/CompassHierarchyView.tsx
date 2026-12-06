@@ -3,8 +3,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
+  Minus,
   Pencil,
   Plus,
+  Sparkles,
+  Target,
   Trash2,
 } from 'lucide-react';
 import {
@@ -23,6 +27,7 @@ interface CompassHierarchyViewProps {
   initialFocusPillarId?: string | null;
   initialFocusWeeklyId?: string | null;
   onAddPillar: () => void;
+  onOpenTemplates: () => void;
   onEditPillar: (pillar: LifePillar) => void;
   onAddLongTerm: (pillarId: string) => void;
   onEditLongTerm: (goal: LongTermGoal) => void;
@@ -38,6 +43,7 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
   initialFocusPillarId,
   initialFocusWeeklyId,
   onAddPillar,
+  onOpenTemplates,
   onEditPillar,
   onAddLongTerm,
   onEditLongTerm,
@@ -55,6 +61,10 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
     getMonthlyProgress,
     getWeeklyProgress,
     toggleDailyGoalCompletion,
+    updateGoalOutcomeValue,
+    addCommitment,
+    toggleCommitmentHonored,
+    deleteCommitment,
     deletePillar,
     deleteLongTermGoal,
     deleteMonthlyGoal,
@@ -71,6 +81,7 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
 
   // Track expanded long-term, monthly, and weekly nodes
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [newCommitmentTitle, setNewCommitmentTitle] = useState('');
 
   useEffect(() => {
     if (initialFocusPillarId && balances.some((b) => b.pillar.id === initialFocusPillarId)) {
@@ -110,6 +121,18 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
     return data.longTermGoals.filter((lt) => lt.pillarId === selectedPillar.id);
   }, [data.longTermGoals, selectedPillar]);
 
+  const pillarCommitments = useMemo(() => {
+    if (!selectedPillar) return [];
+    return data.commitments.filter((c) => c.pillarId === selectedPillar.id);
+  }, [data.commitments, selectedPillar]);
+
+  const handleAddCommitment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPillar || !newCommitmentTitle.trim()) return;
+    addCommitment({ pillarId: selectedPillar.id, title: newCommitmentTitle.trim() });
+    setNewCommitmentTitle('');
+  };
+
   const isExpanded = (id: string, defaultOpen = true) => {
     return expandedIds[id] === undefined ? defaultOpen : expandedIds[id];
   };
@@ -135,14 +158,24 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={onAddPillar}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#18222F] text-white text-sm font-medium hover:bg-[#243245] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto"
-        >
-          <Plus size={16} />
-          <span>New Life Pillar</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={onOpenTemplates}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white border border-[#D8DFE8] text-[#17212B] text-sm font-medium hover:bg-[#F5F7FA] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Sparkles size={15} className="text-[#2E9A74]" />
+            <span>Starter Templates</span>
+          </button>
+          <button
+            type="button"
+            onClick={onAddPillar}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#18222F] text-white text-sm font-medium hover:bg-[#243245] transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Plus size={16} />
+            <span>New Life Pillar</span>
+          </button>
+        </div>
       </div>
 
       {/* Top Row: Compass Wheel + Pillar Balance Table */}
@@ -379,6 +412,66 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
                       </div>
                     </div>
 
+                    {/* Optional Measurable Outcome Bar for Long-Term Goal */}
+                    {lt.outcome && lt.outcome.targetValue > 0 && (
+                      <div className="px-5 py-2.5 bg-white border-b border-[#EFF2F6] flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <Target size={13} style={{ color: selectedPillar.colorHex }} className="shrink-0" />
+                          <span className="text-xs font-medium text-[#354250] whitespace-nowrap">
+                            Outcome:
+                          </span>
+                          <span className="text-xs font-mono tabular-nums font-semibold text-[#17212B] whitespace-nowrap">
+                            {lt.outcome.currentValue} / {lt.outcome.targetValue} {lt.outcome.unit}
+                          </span>
+                          <div className="flex-1 min-w-[72px] max-w-[180px] h-1.5 rounded-full bg-[#ECEFF3] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  Math.round((lt.outcome.currentValue / lt.outcome.targetValue) * 100)
+                                )}%`,
+                                backgroundColor: selectedPillar.colorHex,
+                              }}
+                            />
+                          </div>
+                          <span className="text-[11px] font-mono tabular-nums text-[#6B7785]">
+                            {Math.min(
+                              100,
+                              Math.round((lt.outcome.currentValue / lt.outcome.targetValue) * 100)
+                            )}
+                            %
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateGoalOutcomeValue(
+                                'longTerm',
+                                lt.id,
+                                Math.max(0, lt.outcome!.currentValue - 1)
+                              )
+                            }
+                            aria-label="Decrease outcome value"
+                            className="min-w-[28px] min-h-[28px] rounded-lg border border-[#DCE2EA] text-[#52606F] hover:bg-[#F2F5F8] flex items-center justify-center"
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateGoalOutcomeValue('longTerm', lt.id, lt.outcome!.currentValue + 1)
+                            }
+                            aria-label="Increase outcome value"
+                            className="min-w-[28px] min-h-[28px] rounded-lg border border-[#DCE2EA] text-[#17212B] hover:bg-[#EEF5F2] flex items-center justify-center"
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Tier 2: Monthly Milestones */}
                     {ltOpen && (
                       <div className="divide-y divide-[#EFF2F6]">
@@ -458,6 +551,63 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
                                     </button>
                                   </div>
                                 </div>
+
+                                {/* Optional Measurable Outcome for Monthly Milestone */}
+                                {mo.outcome && mo.outcome.targetValue > 0 && (
+                                  <div className="mt-2.5 pl-7 flex flex-wrap items-center justify-between gap-2.5">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <span className="text-[11px] font-mono tabular-nums text-[#354250] font-medium">
+                                        {mo.outcome.currentValue}/{mo.outcome.targetValue}{' '}
+                                        {mo.outcome.unit}
+                                      </span>
+                                      <div className="w-24 h-1.5 rounded-full bg-[#ECEFF3] overflow-hidden">
+                                        <div
+                                          className="h-full rounded-full"
+                                          style={{
+                                            width: `${Math.min(
+                                              100,
+                                              Math.round(
+                                                (mo.outcome.currentValue / mo.outcome.targetValue) *
+                                                  100
+                                              )
+                                            )}%`,
+                                            backgroundColor: selectedPillar.colorHex,
+                                          }}
+                                        />
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateGoalOutcomeValue(
+                                            'monthly',
+                                            mo.id,
+                                            Math.max(0, mo.outcome!.currentValue - 1)
+                                          )
+                                        }
+                                        aria-label="Decrease monthly outcome"
+                                        className="min-w-[26px] min-h-[26px] rounded-md border border-[#E2E7EE] text-[#52606F] hover:bg-[#F2F5F8] flex items-center justify-center"
+                                      >
+                                        <Minus size={11} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateGoalOutcomeValue(
+                                            'monthly',
+                                            mo.id,
+                                            mo.outcome!.currentValue + 1
+                                          )
+                                        }
+                                        aria-label="Increase monthly outcome"
+                                        className="min-w-[26px] min-h-[26px] rounded-md border border-[#E2E7EE] text-[#17212B] hover:bg-[#EEF5F2] flex items-center justify-center"
+                                      >
+                                        <Plus size={11} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
 
                                 {/* Tier 3: Weekly Focuses */}
                                 {moOpen && (
@@ -657,6 +807,98 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
               })}
             </div>
           )}
+
+          {/* Personal Commitments (Identity Principles for this Pillar) */}
+          <div className="mt-6 rounded-2xl bg-white border border-[#E4E8EE] overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#EFF2F6] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#17212B] flex items-center gap-2">
+                  <Compass size={14} style={{ color: selectedPillar.colorHex }} />
+                  <span>Personal Commitments · {selectedPillar.name}</span>
+                </h3>
+                <p className="text-xs text-[#647281] mt-0.5">
+                  How you want to show up every day—identity principles separate from finishable
+                  goals.
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-[#6B7785]">
+                {pillarCommitments.length}
+              </span>
+            </div>
+
+            {pillarCommitments.length > 0 && (
+              <ul className="divide-y divide-[#F1F4F8]">
+                {pillarCommitments.map((c) => {
+                  const honoredToday = c.honoredDates.includes(todayKey);
+                  return (
+                    <li
+                      key={c.id}
+                      className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FAFBFD]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleCommitmentHonored(c.id, todayKey)}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                            honoredToday
+                              ? 'border-transparent text-white'
+                              : 'border-[#BCC5D0] bg-white'
+                          }`}
+                          style={
+                            honoredToday ? { backgroundColor: selectedPillar.colorHex } : undefined
+                          }
+                        >
+                          {honoredToday && <Check size={11} strokeWidth={2.75} />}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-sm text-[#17212B] leading-snug">{c.title}</p>
+                          <p className="text-[11px] text-[#73808E] mt-0.5">
+                            {honoredToday ? 'Honored today' : 'Tap to mark honored today'}
+                            {c.honoredDates.length > 0 && (
+                              <span className="font-mono tabular-nums">
+                                {' '}
+                                · {c.honoredDates.length} day{c.honoredDates.length === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteCommitment(c.id)}
+                        aria-label={`Remove commitment ${c.title}`}
+                        className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#B4434E] hover:bg-[#FBF1F2]"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <form
+              onSubmit={handleAddCommitment}
+              className="px-5 py-3 bg-[#FAFBFD] border-t border-[#EFF2F6] flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={newCommitmentTitle}
+                onChange={(e) => setNewCommitmentTitle(e.target.value)}
+                placeholder={`Add a personal commitment for ${selectedPillar.name}…`}
+                className="flex-1 min-h-[38px] rounded-xl border border-[#DCE2EA] bg-white px-3 py-1.5 text-xs text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/30"
+              />
+              <button
+                type="submit"
+                disabled={!newCommitmentTitle.trim()}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 whitespace-nowrap"
+              >
+                Add
+              </button>
+            </form>
+          </div>
         </section>
       )}
     </div>

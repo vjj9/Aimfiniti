@@ -144,3 +144,75 @@ export function isDateInWeek(dateKey: string, weekStartKey: string): boolean {
   const diff = daysBetween(weekStartKey, dateKey);
   return diff >= 0 && diff <= 6;
 }
+
+export function getNextRecurrenceDate(
+  dateKey: string,
+  rule: 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
+): string {
+  if (rule === 'daily') return addDays(dateKey, 1);
+  if (rule === 'weekly') return addDays(dateKey, 7);
+  if (rule === 'weekdays') {
+    let next = addDays(dateKey, 1);
+    let dow = parseDateKey(next).getDay();
+    while (dow === 0 || dow === 6) {
+      next = addDays(next, 1);
+      dow = parseDateKey(next).getDay();
+    }
+    return next;
+  }
+  if (rule === 'monthly') {
+    const d = parseDateKey(dateKey);
+    const originalDay = d.getDate();
+    const targetMonth = d.getMonth() + 1;
+    const targetYear = d.getFullYear() + Math.floor(targetMonth / 12);
+    const normalizedMonth = targetMonth % 12;
+    const daysInTargetMonth = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+    return toDateKey(new Date(targetYear, normalizedMonth, Math.min(originalDay, daysInTargetMonth)));
+  }
+  return dateKey;
+}
+
+export function doesRecurringEventMatchDate(
+  startDateKey: string,
+  rule: 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | undefined,
+  targetDateKey: string
+): boolean {
+  if (targetDateKey === startDateKey) return true;
+  if (!rule || rule === 'none') return false;
+  if (targetDateKey < startDateKey) return false;
+
+  const start = parseDateKey(startDateKey);
+  const target = parseDateKey(targetDateKey);
+
+  if (rule === 'daily') return true;
+  if (rule === 'weekdays') {
+    const dow = target.getDay();
+    return dow >= 1 && dow <= 5;
+  }
+  if (rule === 'weekly') {
+    return target.getDay() === start.getDay();
+  }
+  if (rule === 'monthly') {
+    const startDay = start.getDate();
+    const daysInTargetMonth = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    return target.getDate() === Math.min(startDay, daysInTargetMonth);
+  }
+  return false;
+}
+
+export function getRecurrenceLabel(
+  rule?: 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
+): string {
+  switch (rule) {
+    case 'daily':
+      return 'Daily';
+    case 'weekdays':
+      return 'Weekdays';
+    case 'weekly':
+      return 'Weekly';
+    case 'monthly':
+      return 'Monthly';
+    default:
+      return '';
+  }
+}

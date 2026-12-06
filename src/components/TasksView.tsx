@@ -5,6 +5,7 @@ import {
   Compass,
   Pencil,
   Plus,
+  Repeat,
   Search,
   Trash2,
   X,
@@ -12,7 +13,7 @@ import {
 import { TodoItem, TodoPriority } from '../types/goals';
 import { PILLAR_COLOR_PALETTE } from '../data/seedData';
 import { getPriorityLabel, useGoalStore } from '../store/useGoalStore';
-import { formatShortDate, formatTime12h, getTodayKey } from '../utils/dates';
+import { formatShortDate, formatTime12h, getRecurrenceLabel, getTodayKey } from '../utils/dates';
 
 interface TasksViewProps {
   onOpenNewTodo: (presetDate?: string, presetListId?: string) => void;
@@ -471,6 +472,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                   }
                                 >
                                   {getPriorityLabel(todo.priority)}
+                                </span>
+                              </>
+                            )}
+                            {todo.recurrence && todo.recurrence !== 'none' && (
+                              <>
+                                <span aria-hidden="true" className="text-[#BCC5D0]">
+                                  ·
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-[#2F5E7A]">
+                                  <Repeat size={11} />
+                                  <span>{getRecurrenceLabel(todo.recurrence)}</span>
                                 </span>
                               </>
                             )}

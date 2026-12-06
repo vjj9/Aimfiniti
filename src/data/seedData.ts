@@ -1,21 +1,31 @@
-import { GoalStoreData, TodoItem, TodoList } from '../types/goals';
+import {
+  CalendarEvent,
+  DailyReflection,
+  FocusSessionLog,
+  GoalStoreData,
+  PersonalCommitment,
+  TodoItem,
+  TodoList,
+} from '../types/goals';
 import { addDays, getMonthStartKey, getTodayKey, getWeekStartKey } from '../utils/dates';
 
 export const PILLAR_COLOR_PALETTE = [
-  { name: 'Sage', hex: '#3B7A62' },
+  { name: 'Sage Emerald', hex: '#2F7D63' },
   { name: 'Ocean Slate', hex: '#2F5E7A' },
-  { name: 'Ochre', hex: '#A67538' },
-  { name: 'Clay Rose', hex: '#9E535D' },
-  { name: 'Plum Slate', hex: '#68537A' },
-  { name: 'Pine', hex: '#4B6B52' },
+  { name: 'Serene Plum', hex: '#7C5891' },
+  { name: 'Warm Terracotta', hex: '#B25E4A' },
+  { name: 'Ochre Gold', hex: '#A67538' },
+  { name: 'Deep Teal', hex: '#2E7D8B' },
+  { name: 'Pine Olive', hex: '#4E6E4F' },
+  { name: 'Dusty Indigo', hex: '#4F5A8A' },
 ];
 
 export function createDefaultTodoLists(): TodoList[] {
   return [
     { id: 'list-personal', name: 'Personal', colorHex: '#2F5E7A', sortOrder: 0 },
     { id: 'list-errands', name: 'Errands', colorHex: '#A67538', sortOrder: 1 },
-    { id: 'list-home', name: 'Home', colorHex: '#3B7A62', sortOrder: 2 },
-    { id: 'list-admin', name: 'Admin', colorHex: '#68537A', sortOrder: 3 },
+    { id: 'list-home', name: 'Home', colorHex: '#2F7D63', sortOrder: 2 },
+    { id: 'list-admin', name: 'Admin', colorHex: '#7C5891', sortOrder: 3 },
   ];
 }
 
@@ -44,6 +54,7 @@ export function createDefaultTodos(today: string): TodoItem[] {
       isCompleted: false,
       dueDate: today,
       priority: 'normal',
+      recurrence: 'monthly',
       createdAt: nowIso,
     },
     {
@@ -88,7 +99,112 @@ export function createDefaultTodos(today: string): TodoItem[] {
   ];
 }
 
-export function createSeedData(): GoalStoreData {
+export function createDefaultEvents(today: string): CalendarEvent[] {
+  const tomorrow = addDays(today, 1);
+  const nowIso = new Date().toISOString();
+
+  return [
+    {
+      id: 'ev-1',
+      title: 'Family time — evening walk',
+      date: today,
+      startTime: '16:00',
+      endTime: '17:00',
+      recurrence: 'weekly',
+      location: 'Neighborhood park',
+      colorHex: '#B25E4A',
+      reminderMinutesBefore: 15,
+      createdAt: nowIso,
+    },
+    {
+      id: 'ev-2',
+      title: 'Dentist appointment',
+      date: tomorrow,
+      startTime: '10:30',
+      endTime: '11:15',
+      location: 'Oak Street Dental',
+      colorHex: '#2F5E7A',
+      reminderMinutesBefore: 30,
+      createdAt: nowIso,
+    },
+  ];
+}
+
+export function createDefaultReflections(today: string): DailyReflection[] {
+  const yesterday = addDays(today, -1);
+  return [
+    {
+      date: yesterday,
+      mood: 'grateful',
+      note: 'Started the morning with ten quiet minutes before opening my phone, got an easy run in, and cooked dinner unhurried.',
+      updatedAt: `${yesterday}T21:15:00`,
+    },
+  ];
+}
+
+export function createDefaultCommitments(today: string): PersonalCommitment[] {
+  const yesterday = addDays(today, -1);
+  const twoDaysAgo = addDays(today, -2);
+  const nowIso = new Date().toISOString();
+
+  return [
+    {
+      id: 'cm-1',
+      pillarId: 'pillar-spirituality',
+      title: 'Begin each morning with 5 minutes of quiet gratitude before checking screens',
+      note: 'A calm anchor before the noise of the day begins.',
+      honoredDates: [twoDaysAgo, yesterday],
+      createdAt: nowIso,
+    },
+    {
+      id: 'cm-2',
+      pillarId: 'pillar-family',
+      title: 'Keep phones in the hallway basket during family dinner',
+      note: 'Full presence matters more than inbox zero.',
+      honoredDates: [yesterday],
+      createdAt: nowIso,
+    },
+    {
+      id: 'cm-3',
+      pillarId: 'pillar-health',
+      title: 'Step outside into natural daylight before noon',
+      honoredDates: [twoDaysAgo, yesterday],
+      createdAt: nowIso,
+    },
+  ];
+}
+
+export function createDefaultDailyIntentions(today: string): Record<string, string> {
+  return {
+    [today]: 'Move calmly through my top three steps and stay fully present at dinner.',
+  };
+}
+
+export function createDefaultFocusSessions(today: string): FocusSessionLog[] {
+  const yesterday = addDays(today, -1);
+  return [
+    {
+      id: 'fs-1',
+      date: yesterday,
+      minutes: 25,
+      targetTitle: 'Sketch sectioned query grouping for Daily → Pillar roll-ups',
+      kind: 'goal',
+      pillarId: 'pillar-craft',
+      completedAt: `${yesterday}T10:30:00`,
+    },
+    {
+      id: 'fs-2',
+      date: yesterday,
+      minutes: 15,
+      targetTitle: 'Morning quiet stillness & gratitude journaling',
+      kind: 'goal',
+      pillarId: 'pillar-spirituality',
+      completedAt: `${yesterday}T06:50:00`,
+    },
+  ];
+}
+
+export function createSeedData(onboardingCompleted = true): GoalStoreData {
   const today = getTodayKey();
   const yesterday = addDays(today, -1);
   const twoDaysAgo = addDays(today, -2);
@@ -101,51 +217,80 @@ export function createSeedData(): GoalStoreData {
   const nineMonthDate = addDays(today, 240);
 
   return {
-    version: 2,
+    version: 5,
+    onboardingCompleted,
     pillars: [
+      {
+        id: 'pillar-spirituality',
+        name: 'Spirituality',
+        colorHex: '#7C5891',
+        iconName: 'sunrise',
+        sortOrder: 0,
+      },
       {
         id: 'pillar-health',
         name: 'Health & Vitality',
-        colorHex: '#3B7A62',
+        colorHex: '#2F7D63',
         iconName: 'heart',
-        sortOrder: 0,
+        sortOrder: 1,
       },
       {
         id: 'pillar-craft',
         name: 'Craft & Career',
         colorHex: '#2F5E7A',
         iconName: 'briefcase',
-        sortOrder: 1,
+        sortOrder: 2,
       },
       {
         id: 'pillar-family',
         name: 'Family & Presence',
-        colorHex: '#9E535D',
-        iconName: 'home',
-        sortOrder: 2,
+        colorHex: '#B25E4A',
+        iconName: 'users',
+        sortOrder: 3,
       },
       {
         id: 'pillar-finance',
         name: 'Financial Calm',
         colorHex: '#A67538',
         iconName: 'wallet',
-        sortOrder: 3,
+        sortOrder: 4,
       },
       {
         id: 'pillar-creative',
-        name: 'Creative Depth',
-        colorHex: '#68537A',
-        iconName: 'feather',
-        sortOrder: 4,
+        name: 'Personal Growth',
+        colorHex: '#2E7D8B',
+        iconName: 'sprout',
+        sortOrder: 5,
       },
     ],
     longTermGoals: [
+      {
+        id: 'lt-inner-stillness',
+        title: 'Cultivate daily stillness, prayer/meditation & grounded gratitude',
+        targetDate: nextYearDate,
+        status: 'active',
+        pillarId: 'pillar-spirituality',
+        outcome: {
+          startingValue: 0,
+          currentValue: 18,
+          targetValue: 100,
+          unit: 'quiet mornings',
+          history: [{ date: yesterday, value: 18 }],
+        },
+      },
       {
         id: 'lt-half-marathon',
         title: 'Run an autumn half marathon with steady aerobic base',
         targetDate: nextYearDate,
         status: 'active',
         pillarId: 'pillar-health',
+        outcome: {
+          startingValue: 0,
+          currentValue: 64,
+          targetValue: 250,
+          unit: 'km logged',
+          history: [{ date: yesterday, value: 64 }],
+        },
       },
       {
         id: 'lt-product-ship',
@@ -167,22 +312,55 @@ export function createSeedData(): GoalStoreData {
         targetDate: nineMonthDate,
         status: 'active',
         pillarId: 'pillar-finance',
+        outcome: {
+          startingValue: 0,
+          currentValue: 4,
+          targetValue: 12,
+          unit: 'months runway',
+          history: [{ date: yesterday, value: 4 }],
+        },
       },
       {
         id: 'lt-essay-collection',
-        title: 'Publish twelve quiet long-form essays on craft & attention',
+        title: 'Read 12 meaningful books on wisdom, craft & attention',
         targetDate: nextYearDate,
         status: 'active',
         pillarId: 'pillar-creative',
+        outcome: {
+          startingValue: 0,
+          currentValue: 3,
+          targetValue: 12,
+          unit: 'books',
+          history: [{ date: yesterday, value: 3 }],
+        },
       },
     ],
     monthlyGoals: [
+      {
+        id: 'mo-quiet-mornings',
+        title: 'Practice 20 unhurried mornings of stillness & reflection',
+        monthStart,
+        status: 'active',
+        longTermGoalId: 'lt-inner-stillness',
+        outcome: {
+          startingValue: 0,
+          currentValue: 9,
+          targetValue: 20,
+          unit: 'mornings',
+        },
+      },
       {
         id: 'mo-aerobic-base',
         title: 'Log 80 km of conversational Zone 2 movement & mobility',
         monthStart,
         status: 'active',
         longTermGoalId: 'lt-half-marathon',
+        outcome: {
+          startingValue: 0,
+          currentValue: 32,
+          targetValue: 80,
+          unit: 'km',
+        },
       },
       {
         id: 'mo-swiftdata-core',
@@ -207,13 +385,20 @@ export function createSeedData(): GoalStoreData {
       },
       {
         id: 'mo-essay-draft',
-        title: 'Draft & revise Essay #4 on calm software interfaces',
+        title: 'Finish reading current book & capture ten timeless notes',
         monthStart,
         status: 'active',
         longTermGoalId: 'lt-essay-collection',
       },
     ],
     weeklyGoals: [
+      {
+        id: 'wk-morning-stillness',
+        title: 'Five 10-minute morning stillness & gratitude sessions',
+        weekStart,
+        status: 'active',
+        monthlyGoalId: 'mo-quiet-mornings',
+      },
       {
         id: 'wk-zone2-runs',
         title: 'Complete 3 easy runs plus daily 10-minute hip mobility',
@@ -237,20 +422,32 @@ export function createSeedData(): GoalStoreData {
       },
       {
         id: 'wk-subscription-review',
-        title: 'Review Q4 bank statement & cancel unused tools',
+        title: 'Review monthly bank statement & cancel unused tools',
         weekStart,
         status: 'active',
         monthlyGoalId: 'mo-cashflow-audit',
       },
       {
         id: 'wk-essay-outline',
-        title: 'Outline section two & gather three visual interface references',
+        title: 'Read 70 pages calmly before bed (10 pages a night)',
         weekStart,
         status: 'active',
         monthlyGoalId: 'mo-essay-draft',
       },
     ],
     dailyGoals: [
+      {
+        id: 'dy-spirit-1',
+        title: '10 minutes of quiet morning stillness, breath & gratitude',
+        scheduledDate: today,
+        scheduledTime: '06:45',
+        durationMinutes: 15,
+        isCompleted: false,
+        isTopPriority: true,
+        energyLevel: 'low',
+        recurrence: 'daily',
+        weeklyGoalId: 'wk-morning-stillness',
+      },
       {
         id: 'dy-1',
         title: '10-minute morning hip mobility & slow walk outside',
@@ -281,15 +478,8 @@ export function createSeedData(): GoalStoreData {
         durationMinutes: 90,
         reminderMinutesBefore: 15,
         isCompleted: false,
+        isTopPriority: true,
         energyLevel: 'high',
-        weeklyGoalId: 'wk-voice-triage',
-      },
-      {
-        id: 'dy-4',
-        title: 'Write unit check for zero-orphan daily goal parent link',
-        scheduledDate: today,
-        isCompleted: false,
-        energyLevel: 'medium',
         weeklyGoalId: 'wk-voice-triage',
       },
       {
@@ -299,16 +489,18 @@ export function createSeedData(): GoalStoreData {
         scheduledTime: '18:30',
         durationMinutes: 60,
         isCompleted: false,
+        isTopPriority: true,
         energyLevel: 'low',
         voiceTranscript: 'Remind me to leave my phone in the hallway basket before dinner tonight',
         weeklyGoalId: 'wk-sunday-walk',
       },
       {
         id: 'dy-6',
-        title: 'Jot three quiet observations about calm apps in notebook',
+        title: 'Read 10 pages calmly before sleep with tea',
         scheduledDate: today,
         isCompleted: false,
         energyLevel: 'low',
+        recurrence: 'daily',
         weeklyGoalId: 'wk-essay-outline',
       },
       {
@@ -318,6 +510,16 @@ export function createSeedData(): GoalStoreData {
         isCompleted: false,
         energyLevel: 'medium',
         weeklyGoalId: 'wk-subscription-review',
+      },
+      {
+        id: 'dy-prev-spirit',
+        title: '10 minutes of quiet morning stillness & reflection',
+        scheduledDate: yesterday,
+        scheduledTime: '06:45',
+        isCompleted: true,
+        completedAt: `${yesterday}T07:00:00`,
+        energyLevel: 'low',
+        weeklyGoalId: 'wk-morning-stillness',
       },
       {
         id: 'dy-prev-1',
@@ -366,7 +568,7 @@ export function createSeedData(): GoalStoreData {
       },
       {
         id: 'dy-next-1',
-        title: 'Review full weekly progress roll-up across all five pillars',
+        title: 'Review full weekly progress roll-up across all pillars',
         scheduledDate: tomorrow,
         scheduledTime: '09:30',
         durationMinutes: 30,
@@ -377,6 +579,11 @@ export function createSeedData(): GoalStoreData {
     ],
     todoLists: createDefaultTodoLists(),
     todos: createDefaultTodos(today),
+    events: createDefaultEvents(today),
+    reflections: createDefaultReflections(today),
+    commitments: createDefaultCommitments(today),
+    dailyIntentions: createDefaultDailyIntentions(today),
+    focusSessions: createDefaultFocusSessions(today),
     voiceTriage: [
       {
         id: 'vt-sample-1',

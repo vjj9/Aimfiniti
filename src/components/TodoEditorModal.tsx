@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { TodoItem, TodoPriority } from '../types/goals';
+import { RecurrenceRule, TodoItem, TodoPriority } from '../types/goals';
 import { useGoalStore } from '../store/useGoalStore';
 import { getTodayKey } from '../utils/dates';
 
@@ -24,6 +24,7 @@ export const TodoEditorModal: React.FC<TodoEditorModalProps> = ({ config, onClos
   const [dueDate, setDueDate] = useState('');
   const [scheduledTime, setScheduledTime] = useState('');
   const [priority, setPriority] = useState<TodoPriority>('normal');
+  const [recurrence, setRecurrence] = useState<RecurrenceRule>('none');
   const [reminderMinutes, setReminderMinutes] = useState<string>('');
   const [notes, setNotes] = useState('');
 
@@ -38,6 +39,7 @@ export const TodoEditorModal: React.FC<TodoEditorModalProps> = ({ config, onClos
     );
     setScheduledTime(config.existing?.scheduledTime || config.presetTime || '');
     setPriority(config.existing?.priority || 'normal');
+    setRecurrence(config.existing?.recurrence || 'none');
     setReminderMinutes(
       config.existing?.reminderMinutesBefore !== undefined
         ? String(config.existing.reminderMinutesBefore)
@@ -64,6 +66,7 @@ export const TodoEditorModal: React.FC<TodoEditorModalProps> = ({ config, onClos
     if (!title.trim()) return;
 
     const parsedReminder = reminderMinutes === '' ? undefined : Number(reminderMinutes);
+    const savedRecurrence = recurrence === 'none' ? undefined : recurrence;
 
     if (config.existing) {
       updateTodo(config.existing.id, {
@@ -72,6 +75,7 @@ export const TodoEditorModal: React.FC<TodoEditorModalProps> = ({ config, onClos
         dueDate: dueDate || undefined,
         scheduledTime: scheduledTime || undefined,
         priority,
+        recurrence: savedRecurrence,
         reminderMinutesBefore: parsedReminder,
         notes: notes.trim() || undefined,
       });
@@ -82,6 +86,7 @@ export const TodoEditorModal: React.FC<TodoEditorModalProps> = ({ config, onClos
         dueDate: dueDate || undefined,
         scheduledTime: scheduledTime || undefined,
         priority,
+        recurrence: savedRecurrence,
         reminderMinutesBefore: parsedReminder,
         notes: notes.trim() || undefined,
       });
@@ -223,28 +228,51 @@ export const TodoEditorModal: React.FC<TodoEditorModalProps> = ({ config, onClos
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="todo-reminder-select"
-              className="block text-xs font-medium text-[#45515E] mb-1.5"
-            >
-              Local device reminder
-            </label>
-            <select
-              id="todo-reminder-select"
-              value={reminderMinutes}
-              onChange={(e) => setReminderMinutes(e.target.value)}
-              disabled={!scheduledTime}
-              className="w-full min-h-[44px] rounded-xl border border-[#D8DFE8] bg-white px-3 py-2.5 text-sm text-[#17212B] disabled:opacity-50"
-            >
-              <option value="">
-                {scheduledTime ? 'No reminder' : 'Set a time slot first to enable reminder'}
-              </option>
-              <option value="0">At scheduled time</option>
-              <option value="15">15 minutes before</option>
-              <option value="30">30 minutes before</option>
-              <option value="60">1 hour before</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="todo-recurrence-select"
+                className="block text-xs font-medium text-[#45515E] mb-1.5"
+              >
+                Repeat
+              </label>
+              <select
+                id="todo-recurrence-select"
+                value={recurrence}
+                onChange={(e) => setRecurrence(e.target.value as RecurrenceRule)}
+                className="w-full min-h-[44px] rounded-xl border border-[#D8DFE8] bg-white px-3 py-2.5 text-sm text-[#17212B]"
+              >
+                <option value="none">Does not repeat</option>
+                <option value="daily">Every day</option>
+                <option value="weekdays">Weekdays (Mon–Fri)</option>
+                <option value="weekly">Every week</option>
+                <option value="monthly">Every month</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="todo-reminder-select"
+                className="block text-xs font-medium text-[#45515E] mb-1.5"
+              >
+                Local device reminder
+              </label>
+              <select
+                id="todo-reminder-select"
+                value={reminderMinutes}
+                onChange={(e) => setReminderMinutes(e.target.value)}
+                disabled={!scheduledTime}
+                className="w-full min-h-[44px] rounded-xl border border-[#D8DFE8] bg-white px-3 py-2.5 text-sm text-[#17212B] disabled:opacity-50"
+              >
+                <option value="">
+                  {scheduledTime ? 'No reminder' : 'Set time first'}
+                </option>
+                <option value="0">At scheduled time</option>
+                <option value="15">15 minutes before</option>
+                <option value="30">30 minutes before</option>
+                <option value="60">1 hour before</option>
+              </select>
+            </div>
           </div>
 
           <div>

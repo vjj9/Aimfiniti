@@ -43,10 +43,16 @@ npm run mobile:sync
 
 ## 3. Automated Cloud Builds with Codemagic (`codemagic.yaml`)
 
-This repository includes a ready-to-use `codemagic.yaml` with three workflows (`web-ci`, `ios-release`, and `android-release`) so you can build and publish to TestFlight and Google Play without needing a local Mac.
+This repository includes a ready-to-use `codemagic.yaml` with three workflows (`web-ci`, `ios-release`, and `android-release`) tailored for Codemagic's single-dev free tier (using Capacitor 8 SPM + UIScene lifecycle).
 
-Configure these three items in your **Codemagic Dashboard** (never commit keys to Git):
+Configure an environment variable group named **`apple_credentials`** in your Codemagic app settings (never commit keys to Git):
 
-1. **iOS App Store Connect Integration:** In Codemagic Team Settings → Integrations, add your App Store Connect API key and name the integration `aimfiniti_asc`.
-2. **Android Keystore:** In Codemagic Code Signing Identities → Android keystores, upload your release `.jks`/`.keystore` file with reference name `aimfiniti_keystore` (wired automatically in `android/app/build.gradle`).
-3. **Google Play Credentials:** In Codemagic Environment Variables, create a group named `google_play` with variable `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` containing your Google Play service account JSON.
+- `CM_CERTIFICATE` — Base64-encoded Apple Distribution `.p12` certificate
+- `CM_CERTIFICATE_PASSWORD` — Password for the `.p12` certificate
+- `CM_PROVISIONING_PROFILE` — Base64-encoded App Store provisioning profile for `app.aimfiniti.goals`
+- `APPLE_TEAM_ID` — Your 10-character Apple Developer Team ID
+- `APP_STORE_CONNECT_ISSUER_ID` — App Store Connect API Issuer ID
+- `APP_STORE_CONNECT_KEY_IDENTIFIER` — App Store Connect API Key ID
+- `APP_STORE_CONNECT_PRIVATE_KEY` — Contents of your App Store Connect `.p8` private key
+
+The `android-release` workflow builds both `.aab` and `.apk` artifacts automatically (and signs release builds automatically if `CM_KEYSTORE_*` variables are configured in Codemagic).

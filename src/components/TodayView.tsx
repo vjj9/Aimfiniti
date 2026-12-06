@@ -1,21 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bell,
+  BookOpen,
   Calendar,
   CalendarClock,
   Check,
   ChevronRight,
+  Compass,
   Leaf,
   Mic,
   Pencil,
   Plus,
+  Repeat,
+  Star,
+  Sunrise,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  CalendarEvent,
   DailyGoal,
   EnergyRequirement,
+  ReflectionMood,
   ResolvedDailyLineage,
   TodaySectionMode,
   TodoItem,
@@ -24,12 +32,15 @@ import {
 import { getEnergyLabel, getPriorityLabel, useGoalStore } from '../store/useGoalStore';
 import {
   addDays,
+  doesRecurringEventMatchDate,
   formatLongDate,
   formatShortDate,
   formatTime12h,
+  getRecurrenceLabel,
   getTodayKey,
   getWeekDays,
 } from '../utils/dates';
+import { FocusSessionTarget } from './FocusTimerModal';
 import { LineageBreadcrumb } from './LineageBreadcrumb';
 import { PillarIcon } from './PillarIcon';
 
@@ -40,12 +51,22 @@ interface TodayViewProps {
   onEditDaily: (daily: DailyGoal) => void;
   onOpenNewTodo: (presetDate?: string) => void;
   onEditTodo: (todo: TodoItem) => void;
+  onOpenNewEvent: (presetDate?: string, presetTime?: string) => void;
+  onEditEvent: (event: CalendarEvent) => void;
+  onStartFocus: (target: FocusSessionTarget) => void;
   onOpenVoiceCapture: (triageItem?: VoiceTriageItem) => void;
   onInspectInCompass: (pillarId: string, weeklyId?: string) => void;
   onNavigateTasks: () => void;
   onNavigateCalendar: () => void;
   onNavigateReview: () => void;
 }
+
+const REFLECTION_MOODS: Array<{ value: ReflectionMood; label: string }> = [
+  { value: 'energized', label: 'Energized' },
+  { value: 'steady', label: 'Steady' },
+  { value: 'grateful', label: 'Grateful' },
+  { value: 'tired', label: 'Tired' },
+];
 
 export const TodayView: React.FC<TodayViewProps> = ({
   selectedDate,
@@ -54,6 +75,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onEditDaily,
   onOpenNewTodo,
   onEditTodo,
+  onOpenNewEvent,
+  onEditEvent,
+  onStartFocus,
   onOpenVoiceCapture,
   onInspectInCompass,
   onNavigateTasks,
@@ -67,17 +91,63 @@ export const TodayView: React.FC<TodayViewProps> = ({
     resolveDailyLineage,
     getWeeklyProgress,
     getPillarBalances,
+    addDailyGoal,
     toggleDailyGoalCompletion,
+    toggleDailyGoalTopPriority,
     rescheduleDailyGoal,
     deleteDailyGoal,
     updateDailyGoal,
+    saveDailyIntention,
+    toggleCommitmentHonored,
     addTodo,
     toggleTodoCompletion,
     deleteTodo,
+    saveReflection,
+    deleteReflection,
     dismissVoiceTriageItem,
   } = useGoalStore();
 
   const [sectionMode, setSectionMode] = useState<TodaySectionMode>('flat');
+  const existingReflection = useMemo(
+    () => data.reflections.find((r) => r.date === selectedDate) || null,
+    [data.reflections, selectedDate]
+  );
+  const [reflectionNote, setReflectionNote] = useState(existingReflection?.note || '');
+  const [reflectionMood, setReflectionMood] = useState<ReflectionMood>(
+    existingReflection?.mood || 'steady'
+  );
+  const [reflectionSavedFeedback, setReflectionSavedFeedback] = useState(false);
+
+  // Morning intention (one calm sentence for the selected date)
+  const storedIntention = data.dailyIntentions[selectedDate] || '';
+  const [intentionDraft, setIntentionDraft] = useState(storedIntention);
+  const [top3Notice, setTop3Notice] = useState<string | null>(null);
+
+  // Tomorrow quick-planning inside Daily Reflection
+  const [tomorrowPlanOpen, setTomorrowPlanOpen] = useState(false);
+  const [tomorrowGoalTitle, setTomorrowGoalTitle] = useState('');
+  const [tomorrowWeeklyId, setTomorrowWeeklyId] = useState(
+    () => data.weeklyGoals.find((w) => w.status === 'active')?.id || data.weeklyGoals[0]?.id || ''
+  );
+
+  useEffect(() => {
+    setReflectionNote(existingReflection?.note || '');
+    setReflectionMood(existingReflection?.mood || 'steady');
+    setReflectionSavedFeedback(false);
+  }, [existingReflection, selectedDate]);
+
+  useEffect(() => {
+    setIntentionDraft(storedIntention);
+  }, [storedIntention, selectedDate]);
+
+  useEffect(() => {
+    if (!tomorrowWeeklyId && data.weeklyGoals.length > 0) {
+      setTomorrowWeeklyId(
+        data.weeklyGoals.find((w) => w.status === 'active')?.id || data.weeklyGoals[0].id
+      );
+    }
+  }, [tomorrowWeeklyId, data.weeklyGoals]);
+
   const [showPausedInLowEnergy, setShowPausedInLowEnergy] = useState(false);
   const [showDeferredTodos, setShowDeferredTodos] = useState(false);
   const [expandedTranscriptId, setExpandedTranscriptId] = useState<string | null>(null);
@@ -85,13 +155,18 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [quickTodoTitle, setQuickTodoTitle] = useState('');
 
   const todayKey = getTodayKey();
+  const tomorrowKey = addDays(selectedDate, 1);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
   const listMap = useMemo(
     () => new Map(data.todoLists.map((l) => [l.id, l])),
     [data.todoLists]
   );
+  const pillarMap = useMemo(
+    () => new Map(data.pillars.map((p) => [p.id, p])),
+    [data.pillars]
+  );
 
-  // All daily goals for the selected date with resolved hierarchy lineage
+  // All daily goals for the selected date with resolved hierarchy lineage (Top 3 sorted first)
   const resolvedGoalsForDate = useMemo(() => {
     return data.dailyGoals
       .filter((d) => d.scheduledDate === selectedDate)
@@ -101,10 +176,27 @@ export const TodayView: React.FC<TodayViewProps> = ({
         if (a.daily.isCompleted !== b.daily.isCompleted) {
           return a.daily.isCompleted ? 1 : -1;
         }
+        if (Boolean(a.daily.isTopPriority) !== Boolean(b.daily.isTopPriority)) {
+          return a.daily.isTopPriority ? -1 : 1;
+        }
         const energyOrder: Record<EnergyRequirement, number> = { low: 0, medium: 1, high: 2 };
         return energyOrder[a.daily.energyLevel] - energyOrder[b.daily.energyLevel];
       });
   }, [data.dailyGoals, selectedDate, resolveDailyLineage]);
+
+  const top3GoalsForDate = useMemo(
+    () => resolvedGoalsForDate.filter((r) => r.daily.isTopPriority),
+    [resolvedGoalsForDate]
+  );
+
+  const tomorrowGoals = useMemo(
+    () =>
+      data.dailyGoals
+        .filter((d) => d.scheduledDate === tomorrowKey)
+        .map((d) => resolveDailyLineage(d))
+        .filter((item): item is ResolvedDailyLineage => item !== null),
+    [data.dailyGoals, tomorrowKey, resolveDailyLineage]
+  );
 
   // Low-Energy Mode goal filtering
   const { visibleGoals, pausedGoals, usingMinimumViableFallback } = useMemo(() => {
@@ -116,11 +208,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
       };
     }
 
-    const lowTagged = resolvedGoalsForDate.filter((r) => r.daily.energyLevel === 'low');
-    if (lowTagged.length > 0) {
+    const lowOrPinned = resolvedGoalsForDate.filter(
+      (r) => r.daily.energyLevel === 'low' || r.daily.isTopPriority
+    );
+    if (lowOrPinned.length > 0) {
+      const keepIds = new Set(lowOrPinned.map((r) => r.daily.id));
       return {
-        visibleGoals: lowTagged,
-        pausedGoals: resolvedGoalsForDate.filter((r) => r.daily.energyLevel !== 'low'),
+        visibleGoals: lowOrPinned,
+        pausedGoals: resolvedGoalsForDate.filter((r) => !keepIds.has(r.daily.id)),
         usingMinimumViableFallback: false,
       };
     }
@@ -155,20 +250,43 @@ export const TodayView: React.FC<TodayViewProps> = ({
     return { visibleTodos: essential, deferredTodos: deferred };
   }, [todosForDate, lowEnergyMode]);
 
-  // Today's Schedule: unified chronological timeline combining time-scheduled Goals & To-Dos
+  // Today's Schedule: unified chronological timeline combining Calendar Events, Goals & To-Dos
   const scheduleEntries = useMemo(() => {
     const entries: Array<{
       id: string;
       time: string;
+      endTime?: string;
       title: string;
       subtitle: string;
       colorHex: string;
-      kind: 'goal' | 'todo';
+      pillarId?: string;
+      kind: 'event' | 'goal' | 'todo';
       isCompleted: boolean;
       hasReminder: boolean;
+      event?: CalendarEvent;
       goal?: DailyGoal;
       todo?: TodoItem;
     }> = [];
+
+    for (const ev of data.events) {
+      if (doesRecurringEventMatchDate(ev.date, ev.recurrence, selectedDate)) {
+        const rec = getRecurrenceLabel(ev.recurrence);
+        entries.push({
+          id: `sch-ev-${ev.id}-${selectedDate}`,
+          time: ev.startTime,
+          endTime: ev.endTime,
+          title: ev.title,
+          subtitle: rec
+            ? `${ev.location || 'Calendar event'} · ${rec}`
+            : ev.location || 'Calendar event',
+          colorHex: ev.colorHex || '#2F5E7A',
+          kind: 'event',
+          isCompleted: false,
+          hasReminder: ev.reminderMinutesBefore !== undefined,
+          event: ev,
+        });
+      }
+    }
 
     for (const g of visibleGoals) {
       if (g.daily.scheduledTime) {
@@ -178,6 +296,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           title: g.daily.title,
           subtitle: g.pillar.name,
           colorHex: g.pillar.colorHex,
+          pillarId: g.pillar.id,
           kind: 'goal',
           isCompleted: g.daily.isCompleted,
           hasReminder: g.daily.reminderMinutesBefore !== undefined,
@@ -204,7 +323,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     }
 
     return entries.sort((a, b) => a.time.localeCompare(b.time));
-  }, [visibleGoals, visibleTodos, listMap]);
+  }, [data.events, selectedDate, visibleGoals, visibleTodos, listMap]);
 
   // Optional Weekly / Pillar sectioned grouping when user switches away from flat List view
   const groupedSections = useMemo(() => {
@@ -384,6 +503,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 >
                   {getEnergyLabel(daily.energyLevel)}
                 </button>
+                {daily.recurrence && daily.recurrence !== 'none' && (
+                  <>
+                    <span aria-hidden="true" className="text-[#BCC5D0]">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#5B6775] whitespace-nowrap">
+                      <Repeat size={11} />
+                      <span>{getRecurrenceLabel(daily.recurrence)}</span>
+                    </span>
+                  </>
+                )}
                 {daily.voiceTranscript && (
                   <>
                     <span aria-hidden="true" className="text-[#BCC5D0]">
@@ -442,18 +572,67 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
           {/* Subtle row actions */}
           <div className="flex items-center gap-0.5 shrink-0 -mr-1">
-            {!daily.isCompleted && (
-              <button
-                type="button"
-                onClick={() =>
-                  rescheduleDailyGoal(daily.id, addDays(daily.scheduledDate, 1))
+            <button
+              type="button"
+              onClick={() => {
+                const res = toggleDailyGoalTopPriority(daily.id);
+                if (res.limitReached) {
+                  setTop3Notice('Daily Top 3 is full—unstar one first to swap.');
+                  window.setTimeout(() => setTop3Notice(null), 3500);
+                } else {
+                  setTop3Notice(null);
                 }
-                aria-label={`Move "${daily.title}" to tomorrow`}
-                title="Move gently to tomorrow"
-                className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#17212B] hover:bg-[#EFF2F6] transition-colors"
-              >
-                <CalendarClock size={14} />
-              </button>
+              }}
+              aria-label={
+                daily.isTopPriority
+                  ? `Remove "${daily.title}" from Daily Top 3`
+                  : `Pin "${daily.title}" to Daily Top 3`
+              }
+              title={daily.isTopPriority ? 'Pinned in Daily Top 3' : 'Pin to Daily Top 3'}
+              className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg transition-colors ${
+                daily.isTopPriority
+                  ? 'text-[#B47A2C] bg-[#FBF5EA]'
+                  : 'text-[#94A0AD] hover:text-[#B47A2C] hover:bg-[#FBF5EA]'
+              }`}
+            >
+              <Star
+                size={14}
+                fill={daily.isTopPriority ? 'currentColor' : 'none'}
+              />
+            </button>
+            {!daily.isCompleted && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartFocus({
+                      id: daily.id,
+                      kind: 'goal',
+                      title: daily.title,
+                      subtitle: `${pillar.name} · ${entry.weekly.title}`,
+                      colorHex: pillar.colorHex,
+                      pillarId: pillar.id,
+                      defaultMinutes: daily.durationMinutes || 25,
+                    })
+                  }
+                  aria-label={`Start focus timer for "${daily.title}"`}
+                  title="Start Calm Focus Timer"
+                  className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#2E9A74] hover:bg-[#EEF6F2] transition-colors"
+                >
+                  <Timer size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    rescheduleDailyGoal(daily.id, addDays(daily.scheduledDate, 1))
+                  }
+                  aria-label={`Move "${daily.title}" to tomorrow`}
+                  title="Move gently to tomorrow"
+                  className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#17212B] hover:bg-[#EFF2F6] transition-colors"
+                >
+                  <CalendarClock size={14} />
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -625,12 +804,49 @@ export const TodayView: React.FC<TodayViewProps> = ({
               </button>
             </div>
 
-            {/* 1. TODAY'S GOALS (Strategic Hierarchy) */}
+            {/* Morning Intention (single quiet editorial line) */}
+            <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#FAFBFD] border border-[#EAEFF4]">
+              <Sunrise size={16} className="text-[#7C5891] shrink-0" />
+              <div className="min-w-0 flex-1">
+                <label htmlFor="morning-intention-input" className="sr-only">
+                  Morning intention
+                </label>
+                <input
+                  id="morning-intention-input"
+                  type="text"
+                  value={intentionDraft}
+                  onChange={(e) => setIntentionDraft(e.target.value)}
+                  onBlur={() => saveDailyIntention(selectedDate, intentionDraft)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="Morning intention: What matters most today?"
+                  className="w-full bg-transparent text-sm text-[#17212B] placeholder:text-[#8A96A4] focus:outline-none"
+                />
+              </div>
+              {intentionDraft.trim() && (
+                <span className="hidden sm:inline text-[11px] text-[#7B8794] shrink-0">
+                  Intention
+                </span>
+              )}
+            </div>
+
+            {/* 1. TODAY'S GOALS (Strategic Hierarchy + Daily Top 3) */}
             <section aria-labelledby="today-goals-heading">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="today-goals-heading" className="text-base font-semibold text-[#17212B]">
-                  Today&apos;s goals
-                </h2>
+                <div className="flex items-center gap-2.5">
+                  <h2 id="today-goals-heading" className="text-base font-semibold text-[#17212B]">
+                    Today&apos;s goals
+                  </h2>
+                  {top3GoalsForDate.length > 0 && (
+                    <span className="text-xs font-mono tabular-nums text-[#9B6B27] inline-flex items-center gap-1">
+                      <Star size={12} fill="currentColor" />
+                      <span>Top {top3GoalsForDate.length}/3</span>
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-3">
                   <span className="text-xs font-mono tabular-nums text-[#647281]">
@@ -672,6 +888,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   style={{ width: `${goalsProgressPercent}%` }}
                 />
               </div>
+
+              {top3Notice && (
+                <p className="text-xs text-[#9B6B27] bg-[#FBF5EA] px-3 py-1.5 rounded-lg mb-2">
+                  {top3Notice}
+                </p>
+              )}
 
               {visibleGoals.length === 0 ? (
                 <div className="py-6 text-center">
@@ -897,6 +1119,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
                                   </span>
                                 </>
                               )}
+                              {todo.recurrence && todo.recurrence !== 'none' && (
+                                <>
+                                  <span aria-hidden="true" className="mx-1.5 text-[#BCC5D0]">
+                                    ·
+                                  </span>
+                                  <span>{getRecurrenceLabel(todo.recurrence)}</span>
+                                </>
+                              )}
                               {todo.priority === 'high' && (
                                 <>
                                   <span aria-hidden="true" className="mx-1.5 text-[#BCC5D0]">
@@ -981,14 +1211,24 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 >
                   Today&apos;s schedule
                 </h2>
-                <button
-                  type="button"
-                  onClick={onNavigateCalendar}
-                  className="text-xs font-medium text-[#2F5E7A] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Calendar size={13} />
-                  <span>Full calendar</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onOpenNewEvent(selectedDate)}
+                    className="text-xs font-medium text-[#18222F] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus size={13} />
+                    <span>Add event</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNavigateCalendar}
+                    className="text-xs font-medium text-[#2F5E7A] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Calendar size={13} />
+                    <span>Full calendar</span>
+                  </button>
+                </div>
               </div>
 
               {scheduleEntries.length === 0 ? (
@@ -996,10 +1236,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   <span>No time slots set for this day yet.</span>
                   <button
                     type="button"
-                    onClick={onNavigateCalendar}
+                    onClick={() => onOpenNewEvent(selectedDate)}
                     className="font-medium text-[#2F5E7A] hover:underline"
                   >
-                    Schedule a time block →
+                    Add an event at a specific time →
                   </button>
                 </div>
               ) : (
@@ -1011,11 +1251,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     >
                       <span className="w-20 shrink-0 text-xs font-mono tabular-nums text-[#5B6775] pt-0.5">
                         {formatTime12h(item.time)}
+                        {item.endTime && (
+                          <span className="block text-[10px] text-[#8A96A4]">
+                            – {formatTime12h(item.endTime)}
+                          </span>
+                        )}
                       </span>
                       <button
                         type="button"
                         onClick={() => {
-                          if (item.goal) onEditDaily(item.goal);
+                          if (item.event) onEditEvent(item.event);
+                          else if (item.goal) onEditDaily(item.goal);
                           else if (item.todo) onEditTodo(item.todo);
                         }}
                         className="flex-1 min-w-0 text-left"
@@ -1046,10 +1292,212 @@ export const TodayView: React.FC<TodayViewProps> = ({
                           )}
                         </p>
                       </button>
+                      {!item.isCompleted && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onStartFocus({
+                              id: item.goal?.id || item.todo?.id || item.event?.id || item.id,
+                              kind: item.kind,
+                              title: item.title,
+                              subtitle: item.subtitle,
+                              colorHex: item.colorHex,
+                              pillarId: item.pillarId,
+                              defaultMinutes: item.goal?.durationMinutes || item.todo?.durationMinutes || 25,
+                            })
+                          }
+                          aria-label={`Focus on "${item.title}"`}
+                          title="Start Calm Focus Timer"
+                          className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#2E9A74] hover:bg-[#EEF6F2] transition-colors shrink-0"
+                        >
+                          <Timer size={14} />
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
+            </section>
+
+            {/* 4. DAILY EVENING REFLECTION (2-minute local journal) */}
+            <section
+              aria-labelledby="daily-reflection-heading"
+              className="pt-6 border-t border-[#E8ECF1]"
+            >
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="flex items-center gap-2">
+                  <BookOpen size={15} className="text-[#5B6775]" />
+                  <h2
+                    id="daily-reflection-heading"
+                    className="text-base font-semibold text-[#17212B]"
+                  >
+                    Daily reflection
+                  </h2>
+                </div>
+                <span className="text-xs text-[#6B7785]">
+                  {reflectionSavedFeedback
+                    ? 'Saved on this device'
+                    : existingReflection
+                      ? 'Logged for this day'
+                      : '2-minute check-in'}
+                </span>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!reflectionNote.trim()) return;
+                  saveReflection(selectedDate, reflectionNote, reflectionMood);
+                  setReflectionSavedFeedback(true);
+                }}
+                className="space-y-3"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-[#647281] mr-1">How did today feel?</span>
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#ECEFF3] rounded-xl">
+                    {REFLECTION_MOODS.map((m) => (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => {
+                          setReflectionMood(m.value);
+                          setReflectionSavedFeedback(false);
+                        }}
+                        className={`min-h-[32px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                          reflectionMood === m.value
+                            ? 'bg-white text-[#17212B] shadow-2xs'
+                            : 'text-[#5B6775] hover:text-[#17212B]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={reflectionNote}
+                  onChange={(e) => {
+                    setReflectionNote(e.target.value);
+                    setReflectionSavedFeedback(false);
+                  }}
+                  placeholder="What felt meaningful today? One small win, lesson, or moment of gratitude…"
+                  className="w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 py-2.5 text-sm text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/25 focus:border-[#2F5E7A]"
+                />
+
+                <div className="flex items-center justify-between gap-2">
+                  {existingReflection ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteReflection(selectedDate);
+                        setReflectionNote('');
+                        setReflectionSavedFeedback(false);
+                      }}
+                      className="text-xs text-[#73808E] hover:text-[#B4434E]"
+                    >
+                      Clear entry
+                    </button>
+                  ) : (
+                    <span className="text-xs text-[#7B8794]">
+                      Surfaced in your Weekly &amp; Monthly Reviews
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={!reflectionNote.trim()}
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 transition-colors whitespace-nowrap"
+                  >
+                    {existingReflection ? 'Update reflection' : 'Save reflection'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Tomorrow Planning (lightweight evening cue) */}
+              <div className="mt-5 pt-4 border-t border-[#EFF2F6]">
+                <button
+                  type="button"
+                  onClick={() => setTomorrowPlanOpen((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-[#2F5E7A] hover:text-[#17212B]"
+                >
+                  <span>
+                    Plan tomorrow ({formatShortDate(tomorrowKey)}) · {tomorrowGoals.length} queued
+                  </span>
+                  <ChevronRight
+                    size={14}
+                    className={`transition-transform ${tomorrowPlanOpen ? 'rotate-90' : ''}`}
+                  />
+                </button>
+
+                {tomorrowPlanOpen && (
+                  <div className="mt-3 space-y-2.5">
+                    {tomorrowGoals.length > 0 && (
+                      <ul className="space-y-1.5">
+                        {tomorrowGoals.slice(0, 5).map((entry) => (
+                          <li
+                            key={entry.daily.id}
+                            className="flex items-center gap-2 text-xs text-[#2A3745]"
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: entry.pillar.colorHex }}
+                            />
+                            <span className="truncate flex-1">{entry.daily.title}</span>
+                            <span className="text-[11px] text-[#7B8794] shrink-0">
+                              {entry.pillar.name}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {data.weeklyGoals.length > 0 && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!tomorrowGoalTitle.trim() || !tomorrowWeeklyId) return;
+                          addDailyGoal({
+                            title: tomorrowGoalTitle.trim(),
+                            scheduledDate: tomorrowKey,
+                            energyLevel: 'medium',
+                            weeklyGoalId: tomorrowWeeklyId,
+                          });
+                          setTomorrowGoalTitle('');
+                        }}
+                        className="flex flex-col sm:flex-row gap-2 pt-1"
+                      >
+                        <input
+                          type="text"
+                          value={tomorrowGoalTitle}
+                          onChange={(e) => setTomorrowGoalTitle(e.target.value)}
+                          placeholder="Add one calm step for tomorrow…"
+                          className="flex-1 min-h-[38px] rounded-xl border border-[#DCE2EA] bg-white px-3 py-1.5 text-xs text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/25"
+                        />
+                        <select
+                          aria-label="Weekly focus for tomorrow"
+                          value={tomorrowWeeklyId}
+                          onChange={(e) => setTomorrowWeeklyId(e.target.value)}
+                          className="sm:w-44 min-h-[38px] rounded-xl border border-[#DCE2EA] bg-white px-2.5 py-1.5 text-xs text-[#354250]"
+                        >
+                          {data.weeklyGoals.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={!tomorrowGoalTitle.trim()}
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 whitespace-nowrap"
+                        >
+                          Queue
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
             </section>
           </div>
         </div>
@@ -1097,6 +1545,68 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     </div>
                   </li>
                 ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Personal Commitments (Identity Principles — calm, zero streak guilt) */}
+          {data.commitments.length > 0 && (
+            <section
+              aria-label="Personal Commitments"
+              className="rounded-2xl bg-white border border-[#E4E8EE] p-5"
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <h2 className="text-sm font-semibold text-[#17212B] flex items-center gap-1.5">
+                  <Compass size={14} className="text-[#7C5891]" />
+                  <span>Personal Commitments</span>
+                </h2>
+                <span className="text-xs font-mono tabular-nums text-[#6B7785]">
+                  {data.commitments.filter((c) => c.honoredDates.includes(selectedDate)).length}/
+                  {data.commitments.length}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#73808E] mb-3.5">
+                How you choose to show up · tap to mark honored
+              </p>
+
+              <ul className="space-y-2.5">
+                {data.commitments.map((c) => {
+                  const pillar = pillarMap.get(c.pillarId);
+                  const honored = c.honoredDates.includes(selectedDate);
+                  const accent = pillar?.colorHex || '#7C5891';
+                  return (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onClick={() => toggleCommitmentHonored(c.id, selectedDate)}
+                        className="w-full text-left flex items-start gap-2.5 py-1 group"
+                      >
+                        <span
+                          className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                            honored ? 'border-transparent text-white' : 'border-[#BCC5D0] bg-white'
+                          }`}
+                          style={honored ? { backgroundColor: accent } : undefined}
+                        >
+                          {honored && <Check size={10} strokeWidth={2.75} />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-xs leading-snug ${
+                              honored ? 'text-[#5B6775]' : 'text-[#1F2B38] font-medium'
+                            }`}
+                          >
+                            {c.title}
+                          </p>
+                          {pillar && (
+                            <p className="text-[11px] mt-0.5" style={{ color: accent }}>
+                              {pillar.name}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

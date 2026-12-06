@@ -3,11 +3,13 @@ import { X } from 'lucide-react';
 import {
   DailyGoal,
   EnergyRequirement,
+  GoalOutcome,
   GoalStatus,
   LifePillar,
   LongTermGoal,
   MonthlyGoal,
   PillarIconName,
+  RecurrenceRule,
   WeeklyGoal,
 } from '../types/goals';
 import { PILLAR_COLOR_PALETTE } from '../data/seedData';
@@ -74,8 +76,13 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
   const [reminderMinutes, setReminderMinutes] = useState('');
   const [status, setStatus] = useState<GoalStatus>('active');
   const [energyLevel, setEnergyLevel] = useState<EnergyRequirement>('medium');
+  const [recurrence, setRecurrence] = useState<RecurrenceRule>('none');
   const [colorHex, setColorHex] = useState(PILLAR_COLOR_PALETTE[0].hex);
   const [iconName, setIconName] = useState<PillarIconName>('compass');
+  const [outcomeEnabled, setOutcomeEnabled] = useState(false);
+  const [outcomeCurrent, setOutcomeCurrent] = useState('0');
+  const [outcomeTarget, setOutcomeTarget] = useState('');
+  const [outcomeUnit, setOutcomeUnit] = useState('');
 
   const todayKey = getTodayKey();
 
@@ -92,6 +99,11 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
       );
       setDateValue(config.existing?.targetDate || addDays(todayKey, 180));
       setStatus(config.existing?.status || 'active');
+      const out = config.existing?.outcome;
+      setOutcomeEnabled(Boolean(out));
+      setOutcomeCurrent(out ? String(out.currentValue) : '0');
+      setOutcomeTarget(out ? String(out.targetValue) : '');
+      setOutcomeUnit(out ? out.unit : '');
     } else if (config.kind === 'monthly') {
       setTitle(config.existing?.title || '');
       setParentId(
@@ -104,6 +116,11 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
         config.existing?.monthStart || config.presetMonthStart || getMonthStartKey(todayKey)
       );
       setStatus(config.existing?.status || 'active');
+      const out = config.existing?.outcome;
+      setOutcomeEnabled(Boolean(out));
+      setOutcomeCurrent(out ? String(out.currentValue) : '0');
+      setOutcomeTarget(out ? String(out.targetValue) : '');
+      setOutcomeUnit(out ? out.unit : '');
     } else if (config.kind === 'weekly') {
       setTitle(config.existing?.title || '');
       setParentId(
@@ -133,6 +150,7 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
           : ''
       );
       setEnergyLevel(config.existing?.energyLevel || 'low');
+      setRecurrence(config.existing?.recurrence || 'none');
     }
   }, [
     config,
@@ -180,6 +198,22 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
     e.preventDefault();
     if (!canSave) return;
 
+    const buildOutcome = (existingOutcome?: GoalOutcome): GoalOutcome | undefined => {
+      if (!outcomeEnabled) return undefined;
+      const targetNum = Number(outcomeTarget);
+      const currentNum = Number(outcomeCurrent || 0);
+      if (!Number.isFinite(targetNum) || targetNum <= 0 || !outcomeUnit.trim()) {
+        return undefined;
+      }
+      return {
+        startingValue: existingOutcome?.startingValue ?? 0,
+        currentValue: Number.isFinite(currentNum) && currentNum >= 0 ? currentNum : 0,
+        targetValue: targetNum,
+        unit: outcomeUnit.trim(),
+        history: existingOutcome?.history,
+      };
+    };
+
     if (config.kind === 'pillar') {
       if (config.existing) {
         updatePillar(config.existing.id, { name: title.trim(), colorHex, iconName });
@@ -187,34 +221,40 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
         addPillar({ name: title.trim(), colorHex, iconName });
       }
     } else if (config.kind === 'longTerm') {
+      const outcome = buildOutcome(config.existing?.outcome);
       if (config.existing) {
         updateLongTermGoal(config.existing.id, {
           title: title.trim(),
           pillarId: parentId,
           targetDate: dateValue,
           status,
+          outcome,
         });
       } else {
         addLongTermGoal({
           title: title.trim(),
           pillarId: parentId,
           targetDate: dateValue,
+          outcome,
         });
       }
     } else if (config.kind === 'monthly') {
       const normalizedMonth = dateValue.length >= 7 ? `${dateValue.slice(0, 7)}-01` : dateValue;
+      const outcome = buildOutcome(config.existing?.outcome);
       if (config.existing) {
         updateMonthlyGoal(config.existing.id, {
           title: title.trim(),
           longTermGoalId: parentId,
           monthStart: normalizedMonth,
           status,
+          outcome,
         });
       } else {
         addMonthlyGoal({
           title: title.trim(),
           longTermGoalId: parentId,
           monthStart: normalizedMonth,
+          outcome,
         });
       }
     } else if (config.kind === 'weekly') {
@@ -235,6 +275,7 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
       }
     } else if (config.kind === 'daily') {
       const parsedReminder = reminderMinutes === '' ? undefined : Number(reminderMinutes);
+      const savedRecurrence = recurrence === 'none' ? undefined : recurrence;
       if (config.existing) {
         updateDailyGoal(config.existing.id, {
           title: title.trim(),
@@ -243,6 +284,7 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
           scheduledTime: timeValue || undefined,
           reminderMinutesBefore: timeValue ? parsedReminder : undefined,
           energyLevel,
+          recurrence: savedRecurrence,
         });
       } else {
         addDailyGoal({
@@ -252,6 +294,7 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
           scheduledTime: timeValue || undefined,
           reminderMinutesBefore: timeValue ? parsedReminder : undefined,
           energyLevel,
+          recurrence: savedRecurrence,
         });
         if (config.promoteFromTodoId) {
           deleteTodo(config.promoteFromTodoId);
@@ -537,6 +580,91 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
             </div>
           )}
 
+          {/* Optional Measurable Outcome Target for Long-Term & Monthly Goals */}
+          {(config.kind === 'longTerm' || config.kind === 'monthly') && (
+            <div className="rounded-xl border border-[#E4E8EE] bg-[#FAFBFD] p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[#17212B]">
+                    Measurable outcome (optional)
+                  </p>
+                  <p className="text-[11px] text-[#647281] mt-0.5">
+                    Track real results (e.g., 12 books, 80 km, $5,000) separately from daily steps.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={outcomeEnabled}
+                  onClick={() => setOutcomeEnabled((v) => !v)}
+                  className={`px-3 py-1.5 min-h-[32px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    outcomeEnabled
+                      ? 'bg-[#18222F] text-white'
+                      : 'bg-white border border-[#D8DFE8] text-[#45515E] hover:bg-[#F1F4F8]'
+                  }`}
+                >
+                  {outcomeEnabled ? 'Enabled' : 'Add target'}
+                </button>
+              </div>
+
+              {outcomeEnabled && (
+                <div className="grid grid-cols-3 gap-2.5 pt-1">
+                  <div>
+                    <label
+                      htmlFor="outcome-current"
+                      className="block text-[11px] font-medium text-[#5B6775] mb-1"
+                    >
+                      Current
+                    </label>
+                    <input
+                      id="outcome-current"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={outcomeCurrent}
+                      onChange={(e) => setOutcomeCurrent(e.target.value)}
+                      className="w-full min-h-[38px] rounded-lg border border-[#D8DFE8] bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#17212B]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="outcome-target"
+                      className="block text-[11px] font-medium text-[#5B6775] mb-1"
+                    >
+                      Target
+                    </label>
+                    <input
+                      id="outcome-target"
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={outcomeTarget}
+                      onChange={(e) => setOutcomeTarget(e.target.value)}
+                      placeholder="12"
+                      className="w-full min-h-[38px] rounded-lg border border-[#D8DFE8] bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#17212B]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="outcome-unit"
+                      className="block text-[11px] font-medium text-[#5B6775] mb-1"
+                    >
+                      Unit
+                    </label>
+                    <input
+                      id="outcome-unit"
+                      type="text"
+                      value={outcomeUnit}
+                      onChange={(e) => setOutcomeUnit(e.target.value)}
+                      placeholder="books, km…"
+                      className="w-full min-h-[38px] rounded-lg border border-[#D8DFE8] bg-white px-2.5 py-1.5 text-xs text-[#17212B]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Optional Time Slot & Local Reminder for Daily Goals */}
           {config.kind === 'daily' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -579,6 +707,29 @@ export const GoalEditorModal: React.FC<GoalEditorModalProps> = ({ config, onClos
                   <option value="60">1 hour before</option>
                 </select>
               </div>
+            </div>
+          )}
+
+          {config.kind === 'daily' && (
+            <div>
+              <label
+                htmlFor="goal-recurrence-select"
+                className="block text-xs font-medium text-[#45515E] mb-1.5"
+              >
+                Repeat
+              </label>
+              <select
+                id="goal-recurrence-select"
+                value={recurrence}
+                onChange={(e) => setRecurrence(e.target.value as RecurrenceRule)}
+                className="w-full min-h-[44px] rounded-xl border border-[#D8DFE8] bg-white px-3 py-2.5 text-sm text-[#17212B]"
+              >
+                <option value="none">Does not repeat</option>
+                <option value="daily">Every day</option>
+                <option value="weekdays">Weekdays (Mon–Fri)</option>
+                <option value="weekly">Every week</option>
+                <option value="monthly">Every month</option>
+              </select>
             </div>
           )}
         </div>

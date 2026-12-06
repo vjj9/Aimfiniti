@@ -6,14 +6,17 @@ import {
   CheckSquare,
   Compass,
   Feather,
+  Lock,
   Mic,
   Sun,
+  Timer,
   X,
 } from 'lucide-react';
 import { AppTab, VoiceTriageItem } from './types/goals';
 import { GoalStoreProvider, useGoalStore } from './store/useGoalStore';
-import { formatTime12h, getTodayKey } from './utils/dates';
-import { fireLocalNotification } from './utils/localReminders';
+import { doesRecurringEventMatchDate, formatTime12h, getTodayKey } from './utils/dates';
+import { AppLockConfig, loadAppLockConfig } from './utils/appLock';
+import { fireLocalNotification, syncNativeLocalReminders } from './utils/localReminders';
 import { registerAndroidBackHandler, syncNativeStatusBar } from './utils/nativeBridge';
 import { TodayView } from './components/TodayView';
 import { TasksView } from './components/TasksView';
@@ -23,10 +26,24 @@ import { PlanningReviewView } from './components/PlanningReviewView';
 import { VoiceCaptureModal } from './components/VoiceCaptureModal';
 import { GoalEditorConfig, GoalEditorModal } from './components/GoalEditorModal';
 import { TodoEditorConfig, TodoEditorModal } from './components/TodoEditorModal';
+import { EventEditorConfig, EventEditorModal } from './components/EventEditorModal';
+import { FocusSessionTarget, FocusTimerModal } from './components/FocusTimerModal';
+import { AppLockScreen } from './components/AppLockScreen';
+import { OnboardingModal } from './components/OnboardingModal';
+import { TemplatesModal } from './components/TemplatesModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 
 function AimfinitiShell() {
-  const { data, lowEnergyMode } = useGoalStore();
+  const {
+    data,
+    lowEnergyMode,
+    undoState,
+    undoLastDelete,
+    dismissUndo,
+    toggleDailyGoalCompletion,
+    toggleTodoCompletion,
+    logFocusSession,
+  } = useGoalStore();
 
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayKey);
@@ -35,11 +52,22 @@ function AimfinitiShell() {
   const [compassFocusPillarId, setCompassFocusPillarId] = useState<string | null>(null);
   const [compassFocusWeeklyId, setCompassFocusWeeklyId] = useState<string | null>(null);
 
-  // Modals
+  // Modals & Calm Focus Timer
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [activeTriageItem, setActiveTriageItem] = useState<VoiceTriageItem | null>(null);
   const [editorConfig, setEditorConfig] = useState<GoalEditorConfig | null>(null);
   const [todoEditorConfig, setTodoEditorConfig] = useState<TodoEditorConfig | null>(null);
+  const [eventEditorConfig, setEventEditorConfig] = useState<EventEditorConfig | null>(null);
+  const [focusSession, setFocusSession] = useState<FocusSessionTarget | null>(null);
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [onboardingManualOpen, setOnboardingManualOpen] = useState(false);
+
+  // Private App Lock (100% local)
+  const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(() =>
+    loadAppLockConfig()
+  );
+  const [isLocked, setIsLocked] = useState<boolean>(() => Boolean(loadAppLockConfig()?.enabled));
+  const hiddenAtRef = useRef<number | null>(null);
 
   // Local on-device reminder banner toast
   const [activeReminderToast, setActiveReminderToast] = useState<{
@@ -53,9 +81,44 @@ function AimfinitiShell() {
     void syncNativeStatusBar(lowEnergyMode);
   }, [lowEnergyMode]);
 
+  // Auto-lock when leaving & returning to the app according to user's local preference
+  useEffect(() => {
+    if (!appLockConfig?.enabled) return;
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now();
+      } else {
+        if (appLockConfig.autoLockMinutes === -1) return;
+        const hiddenAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        if (hiddenAt !== null) {
+          const elapsedMs = Date.now() - hiddenAt;
+          if (elapsedMs >= appLockConfig.autoLockMinutes * 60000) {
+            setIsLocked(true);
+          }
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [appLockConfig]);
+
   // Handle Android hardware back button cleanly (close modals or return to Today)
   useEffect(() => {
     return registerAndroidBackHandler(() => {
+      if (isLocked) return true;
+      if (templatesModalOpen) {
+        setTemplatesModalOpen(false);
+        return true;
+      }
+      if (onboardingManualOpen) {
+        setOnboardingManualOpen(false);
+        return true;
+      }
+      if (focusSession) {
+        setFocusSession(null);
+        return true;
+      }
       if (voiceModalOpen) {
         setVoiceModalOpen(false);
         setActiveTriageItem(null);
@@ -69,13 +132,27 @@ function AimfinitiShell() {
         setTodoEditorConfig(null);
         return true;
       }
+      if (eventEditorConfig) {
+        setEventEditorConfig(null);
+        return true;
+      }
       if (activeTab !== 'today') {
         setActiveTab('today');
         return true;
       }
       return false;
     });
-  }, [voiceModalOpen, editorConfig, todoEditorConfig, activeTab]);
+  }, [
+    isLocked,
+    templatesModalOpen,
+    onboardingManualOpen,
+    focusSession,
+    voiceModalOpen,
+    editorConfig,
+    todoEditorConfig,
+    eventEditorConfig,
+    activeTab,
+  ]);
 
   // 100% local on-device reminder check (runs every 30s, zero servers)
   useEffect(() => {
@@ -123,6 +200,20 @@ function AimfinitiShell() {
         }
       }
 
+      for (const ev of data.events) {
+        if (
+          doesRecurringEventMatchDate(ev.date, ev.recurrence, today) &&
+          ev.reminderMinutesBefore !== undefined
+        ) {
+          candidates.push({
+            key: `ev-${ev.id}-${today}-${ev.startTime}-${ev.reminderMinutesBefore}`,
+            title: ev.title,
+            time: ev.startTime,
+            lead: ev.reminderMinutesBefore,
+          });
+        }
+      }
+
       for (const c of candidates) {
         if (firedRemindersRef.current.has(c.key)) continue;
         const [h, m] = c.time.split(':').map(Number);
@@ -140,7 +231,12 @@ function AimfinitiShell() {
     checkReminders();
     const interval = window.setInterval(checkReminders, 30000);
     return () => window.clearInterval(interval);
-  }, [data.dailyGoals, data.todos]);
+  }, [data.dailyGoals, data.todos, data.events]);
+
+  // Sync upcoming scheduled reminders to native iOS/Android OS notifications
+  useEffect(() => {
+    void syncNativeLocalReminders(data.dailyGoals, data.todos, data.events);
+  }, [data.dailyGoals, data.todos, data.events]);
 
   const openVoiceCapture = (triageItem?: VoiceTriageItem) => {
     setActiveTriageItem(triageItem || null);
@@ -204,7 +300,37 @@ function AimfinitiShell() {
             aimfiniti
           </span>
         </div>
-        <PWAInstallButton variant="compact" />
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              setFocusSession({
+                id: 'free-focus',
+                kind: 'free',
+                title: 'Calm Focus Session',
+                subtitle: 'Single-task with zero distractions',
+                defaultMinutes: 25,
+              })
+            }
+            aria-label="Open Calm Focus Timer"
+            title="Calm Focus Timer"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-[#4B5866] hover:text-[#17212B] hover:bg-[#F1F4F8]"
+          >
+            <Timer size={17} />
+          </button>
+          {appLockConfig?.enabled && (
+            <button
+              type="button"
+              onClick={() => setIsLocked(true)}
+              aria-label="Lock aimfiniti"
+              title="Lock app now"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-[#4B5866] hover:text-[#17212B] hover:bg-[#F1F4F8]"
+            >
+              <Lock size={16} />
+            </button>
+          )}
+          <PWAInstallButton variant="compact" />
+        </div>
       </header>
 
       <div className="flex min-h-[calc(100vh-52px)] lg:min-h-screen">
@@ -254,8 +380,37 @@ function AimfinitiShell() {
             })}
           </nav>
 
-          {/* Subtle On-Device & Install Footer */}
+          {/* Subtle On-Device, Focus Timer & Lock Footer */}
           <div className="p-5 border-t border-[#EFF2F6] space-y-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setFocusSession({
+                    id: 'free-focus',
+                    kind: 'free',
+                    title: 'Calm Focus Session',
+                    subtitle: 'Single-task with zero distractions',
+                    defaultMinutes: 25,
+                  })
+                }
+                className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F4F7FA] border border-[#E2E8EF] text-xs font-medium text-[#1F2B38] hover:bg-[#EAEFF5] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Timer size={14} className="text-[#2F5E7A]" />
+                <span>Focus Timer</span>
+              </button>
+              {appLockConfig?.enabled && (
+                <button
+                  type="button"
+                  onClick={() => setIsLocked(true)}
+                  aria-label="Lock aimfiniti"
+                  title="Lock app now"
+                  className="min-w-[38px] min-h-[38px] rounded-xl bg-[#F4F7FA] border border-[#E2E8EF] text-[#45515E] hover:text-[#17212B] hover:bg-[#EAEFF5] transition-colors flex items-center justify-center shrink-0"
+                >
+                  <Lock size={14} />
+                </button>
+              )}
+            </div>
             <PWAInstallButton variant="sidebar" />
             {lowEnergyMode && (
               <p className="text-xs font-medium text-[#2F6A54] flex items-center gap-1.5">
@@ -290,6 +445,11 @@ function AimfinitiShell() {
                 setTodoEditorConfig({ presetDate: presetDate || selectedDate })
               }
               onEditTodo={(todo) => setTodoEditorConfig({ existing: todo })}
+              onOpenNewEvent={(presetDate, presetTime) =>
+                setEventEditorConfig({ presetDate: presetDate || selectedDate, presetTime })
+              }
+              onEditEvent={(ev) => setEventEditorConfig({ existing: ev })}
+              onStartFocus={setFocusSession}
               onOpenVoiceCapture={openVoiceCapture}
               onInspectInCompass={inspectInCompass}
               onNavigateTasks={() => setActiveTab('tasks')}
@@ -320,6 +480,10 @@ function AimfinitiShell() {
             <CalendarView
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
+              onOpenNewEvent={(presetDate, presetTime) =>
+                setEventEditorConfig({ presetDate, presetTime })
+              }
+              onEditEvent={(ev) => setEventEditorConfig({ existing: ev })}
               onOpenNewDaily={(presetDate, presetTime) =>
                 setEditorConfig({
                   kind: 'daily',
@@ -340,6 +504,7 @@ function AimfinitiShell() {
               initialFocusPillarId={compassFocusPillarId}
               initialFocusWeeklyId={compassFocusWeeklyId}
               onAddPillar={() => setEditorConfig({ kind: 'pillar' })}
+              onOpenTemplates={() => setTemplatesModalOpen(true)}
               onEditPillar={(pillar) => setEditorConfig({ kind: 'pillar', existing: pillar })}
               onAddLongTerm={(pillarId) =>
                 setEditorConfig({ kind: 'longTerm', presetPillarId: pillarId })
@@ -381,6 +546,13 @@ function AimfinitiShell() {
                 })
               }
               onInspectPillar={(pillarId) => inspectInCompass(pillarId)}
+              onOpenOnboarding={() => setOnboardingManualOpen(true)}
+              appLockConfig={appLockConfig}
+              onAppLockChange={(cfg) => {
+                setAppLockConfig(cfg);
+                if (!cfg?.enabled) setIsLocked(false);
+              }}
+              onLockNow={() => setIsLocked(true)}
             />
           )}
         </main>
@@ -458,8 +630,57 @@ function AimfinitiShell() {
         triageItem={activeTriageItem}
       />
 
+      {/* Delete Undo Safeguard Bar */}
+      {undoState && (
+        <div
+          role="status"
+          className="fixed left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 bottom-[74px] lg:bottom-7 z-50 sm:min-w-[320px] max-w-md rounded-2xl bg-[#18222F] text-white px-4 py-3 shadow-xl flex items-center justify-between gap-3"
+        >
+          <p className="text-xs font-medium truncate">{undoState.label}</p>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={undoLastDelete}
+              className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold text-[#5ADBB8] transition-colors"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              onClick={dismissUndo}
+              aria-label="Dismiss undo notice"
+              className="text-[#94A3B8] hover:text-white p-1"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
       <GoalEditorModal config={editorConfig} onClose={() => setEditorConfig(null)} />
       <TodoEditorModal config={todoEditorConfig} onClose={() => setTodoEditorConfig(null)} />
+      <EventEditorModal config={eventEditorConfig} onClose={() => setEventEditorConfig(null)} />
+      <FocusTimerModal
+        session={focusSession}
+        onClose={() => setFocusSession(null)}
+        onSessionLogged={logFocusSession}
+        onCompleteTarget={(session) => {
+          if (session.kind === 'goal') {
+            toggleDailyGoalCompletion(session.id);
+          } else if (session.kind === 'todo') {
+            toggleTodoCompletion(session.id);
+          }
+        }}
+      />
+      <TemplatesModal isOpen={templatesModalOpen} onClose={() => setTemplatesModalOpen(false)} />
+      <OnboardingModal
+        isOpen={!data.onboardingCompleted || onboardingManualOpen}
+        onClose={() => setOnboardingManualOpen(false)}
+      />
+
+      {isLocked && appLockConfig?.enabled && (
+        <AppLockScreen config={appLockConfig} onUnlock={() => setIsLocked(false)} />
+      )}
     </div>
   );
 }

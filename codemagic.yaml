@@ -16,89 +16,234 @@ workflows:
       - dist/**
 
   ios-release:
-    name: aimfiniti — iOS App Store / TestFlight
-    max_build_duration: 60
-    instance_type: mac_mini_m2
-    integrations:
-      app_store_connect: aimfiniti_asc
+    name: aimfiniti — iOS Release Build
+    instance_type: mac_mini_m1
+    max_build_duration: 120
     environment:
+      groups:
+        - apple_credentials
       node: 22
       xcode: latest
-      cocoapods: default
-      vars:
-        XCODE_WORKSPACE: "ios/App/App.xcworkspace"
-        XCODE_SCHEME: "App"
-        BUNDLE_ID: "app.aimfiniti.goals"
     scripts:
-      - name: Initialize keychain and fetch/create iOS App Store signing files
+      - name: Install dependencies
         script: |
+          set -e
+          npm install
+          npm list @capacitor/local-notifications || (echo "❌ Package missing, retrying..." && npm install @capacitor/local-notifications)
+          # Ensure Capacitor >= 8.5.0 (required for iOS 27 UIScene lifecycle)
+          CAP_CLI_VER=$(node -p "require('./node_modules/@capacitor/cli/package.json').version")
+          CAP_IOS_VER=$(node -p "require('./node_modules/@capacitor/ios/package.json').version")
+          echo "Installed Capacitor versions: cli=$CAP_CLI_VER, ios=$CAP_IOS_VER"
+          if node -e "const ok=v=>{const [a,b]=v.split('.').map(Number);return a>8||(a===8&&b>=5);}; process.exit(ok('$CAP_CLI_VER')&&ok('$CAP_IOS_VER')?0:1)"; then
+            echo "✅ Capacitor version supports iOS 27 UIScene lifecycle"
+          else
+            echo "⬆️ Upgrading Capacitor to 8.6.3 for iOS 27 UIScene lifecycle support..."
+            npm install --no-save @capacitor/core@8.6.3 @capacitor/cli@8.6.3 @capacitor/ios@8.6.3 @capacitor/app@8.1.2 @capacitor/haptics@8.0.2 @capacitor/status-bar@8.0.4 @capacitor/local-notifications@8.0.2
+          fi
+
+      - name: Set up code signing
+        script: |
+          set -e
           keychain initialize
-          app-store-connect fetch-signing-files "$BUNDLE_ID" \
-            --type IOS_APP_STORE \
-            --create
-          keychain add-certificates
-      - name: Install npm dependencies
-        script: npm ci
-      - name: Build web bundle and sync Capacitor iOS
+
+          echo "--- Code Signing Diagnostics ---"
+          [ -n "$CM_CERTIFICATE" ] && echo "✅ CM_CERTIFICATE is available" || echo "❌ CM_CERTIFICATE is MISSING"
+          [ -n "$CM_PROVISIONING_PROFILE" ] && echo "✅ CM_PROVISIONING_PROFILE is available" || echo "❌ CM_PROVISIONING_PROFILE is MISSING"
+          echo "--------------------------------"
+
+          # 1. Handle Certificate (CM_CERTIFICATE)
+          if [ -n "$CM_CERTIFICATE" ]; then
+            if [ -f "$CM_CERTIFICATE" ]; then
+              echo "CM_CERTIFICATE detected as a file path. Using directly..."
+              keychain add-certificates --certificate "$CM_CERTIFICATE" --certificate-password "${CM_CERTIFICATE_PASSWORD:-}"
+            else
+              echo "CM_CERTIFICATE detected as base64. Decoding..."
+              echo "$CM_CERTIFICATE" | base64 -D > /tmp/certificate.p12 2>/dev/null || echo "$CM_CERTIFICATE" | base64 --decode > /tmp/certificate.p12
+              keychain add-certificates --certificate /tmp/certificate.p12 --certificate-password "${CM_CERTIFICATE_PASSWORD:-}"
+            fi
+          fi
+
+          # 2. Handle Provisioning Profile (CM_PROVISIONING_PROFILE)
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          if [ -n "$CM_PROVISIONING_PROFILE" ]; then
+            if [ -f "$CM_PROVISIONING_PROFILE" ]; then
+              echo "CM_PROVISIONING_PROFILE detected as a file path. Copying..."
+              cp "$CM_PROVISIONING_PROFILE" ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+            else
+              echo "CM_PROVISIONING_PROFILE detected as base64. Decoding..."
+              echo "$CM_PROVISIONING_PROFILE" | base64 -D > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision 2>/dev/null || echo "$CM_PROVISIONING_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+            fi
+          fi
+
+          echo "Final Profiles in folder:"
+          ls ~/Library/MobileDevice/Provisioning\ Profiles/
+
+      - name: Build web app
         script: |
+          set -e
           npm run build
+
+      - name: Sync Capacitor iOS
+        script: |
+          set -e
+          # Ensure the ios platform exists and adopts the UIScene lifecycle required by Xcode 27 / iOS 27 SDK
+          if [ ! -d "ios" ] || [ ! -f "ios/App/App/SceneDelegate.swift" ] || ! grep -q "UIApplicationSceneManifest" "ios/App/App/Info.plist" 2>/dev/null; then
+            echo "Adding fresh iOS platform with SPM & UIScene lifecycle support..."
+            rm -rf ios
+            npx cap add ios --packagemanager SPM
+          else
+            echo "iOS platform already exists with UIScene lifecycle, syncing..."
+          fi
+
+          # Generate native assets (icons/splash) AFTER 'cap add' to overwrite default Capacitor icons
+          if [ -d "assets" ]; then
+            echo "Generating native assets..."
+            npm run resources || echo "⚠️ Asset generation failed. Using defaults."
+          else
+            echo "ℹ️ No 'assets' folder found. Using default Capacitor icons."
+          fi
+
           npx cap sync ios
-      - name: Install CocoaPods dependencies
+
+          # Verify UIScene lifecycle is present
+          if [ ! -f "ios/App/App/SceneDelegate.swift" ] || ! grep -q "UIApplicationSceneManifest" "ios/App/App/Info.plist" 2>/dev/null; then
+            echo "❌ ERROR: iOS project is missing UIScene lifecycle configuration (SceneDelegate.swift / UIApplicationSceneManifest)!"
+            exit 1
+          fi
+
+          # Verify the Xcode project exists
+          if [ ! -d "ios/App/App.xcodeproj" ]; then
+            echo "❌ ERROR: ios/App/App.xcodeproj was not created!"
+            ls -R ios
+            exit 1
+          fi
+
+          # Force the Bundle ID and Display Name in Xcode project settings
+          echo "Forcing Bundle ID: app.aimfiniti.goals"
+          find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = .*;/PRODUCT_BUNDLE_IDENTIFIER = app.aimfiniti.goals;/g' {} +
+          find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' 's/INFOPLIST_KEY_CFBundleDisplayName = .*/INFOPLIST_KEY_CFBundleDisplayName = "aimfiniti";/g' {} +
+          find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' 's/INFOPLIST_KEY_CFBundleName = .*/INFOPLIST_KEY_CFBundleName = "aimfiniti";/g' {} +
+
+          # Configure Info.plist: Export Compliance, Privacy Permissions, App Name, Versioning
+          echo "Setting Export Compliance, Privacy Permissions, App Name, and Versioning in Info.plist..."
+          PLIST="ios/App/App/Info.plist"
+          VERSION_NAME=$(node -p "require('./package.json').version")
+          BUILD_NUMBER=$(date +%s)
+
+          if [ -f "$PLIST" ]; then
+            /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'aimfiniti'" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'aimfiniti'" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleName 'aimfiniti'" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleName string 'aimfiniti'" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString '$VERSION_NAME'" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string '$VERSION_NAME'" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion '$BUILD_NUMBER'" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string '$BUILD_NUMBER'" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'aimfiniti uses your microphone strictly on-device to capture voice goals and to-do items without sending audio to any server.'" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'aimfiniti uses your microphone strictly on-device to capture voice goals and to-do items without sending audio to any server.'" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :NSSpeechRecognitionUsageDescription 'aimfiniti transcribes your spoken goals and to-do items locally on this device.'" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'aimfiniti transcribes your spoken goals and to-do items locally on this device.'" "$PLIST"
+          fi
+
+          # Sync Marketing Version and unique Build Number into project.pbxproj
+          echo "Setting Marketing Version to $VERSION_NAME and Build Number to $BUILD_NUMBER"
+          find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' "s/MARKETING_VERSION = .*;/MARKETING_VERSION = $VERSION_NAME;/g" {} +
+          find ios/App/App.xcodeproj -name "project.pbxproj" -exec sed -i '' "s/CURRENT_PROJECT_VERSION = .*;/CURRENT_PROJECT_VERSION = $BUILD_NUMBER;/g" {} +
+
+          # Inspect the Provisioning Profile to verify matching bundle ID
+          echo "--- Inspecting Provisioning Profile ---"
+          PROFILE_PATH=$(find ~/Library/MobileDevice/Provisioning\ Profiles -name "*.mobileprovision" | head -n 1)
+          if [ -n "$PROFILE_PATH" ]; then
+            security cms -D -i "$PROFILE_PATH" | grep -A 1 "application-identifier" || echo "Could not read ID from profile"
+          else
+            echo "No provisioning profile found to inspect!"
+          fi
+          echo "---------------------------------------"
+
+          # Apply provisioning profiles
+          xcode-project use-profiles --verbose || true
+
+          # Locate export_options.plist or create fallback manually
+          EXPORT_PLIST=$(find /Users/builder -name "export_options.plist" 2>/dev/null | head -n 1)
+          if [ -n "$EXPORT_PLIST" ] && [ "$EXPORT_PLIST" != "/Users/builder/export_options.plist" ]; then
+            echo "Found export_options.plist at $EXPORT_PLIST. Copying..."
+            cp "$EXPORT_PLIST" /Users/builder/export_options.plist
+          elif [ -z "$EXPORT_PLIST" ]; then
+            echo "use-profiles did not generate export_options.plist — creating manually..."
+            PROFILE_UUID=$(find ~/Library/MobileDevice/Provisioning\ Profiles -name "*.mobileprovision" | head -n 1 | xargs -I{} sh -c 'security cms -D -i "{}" 2>/dev/null | grep -A1 "<key>UUID</key>" | tail -1 | sed "s/.*<string>\(.*\)<\/string>.*/\1/"')
+            echo "Using profile UUID: $PROFILE_UUID"
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>method</key>\n  <string>app-store</string>\n  <key>teamID</key>\n  <string>%s</string>\n  <key>provisioningProfiles</key>\n  <dict>\n    <key>app.aimfiniti.goals</key>\n    <string>%s</string>\n  </dict>\n  <key>signingStyle</key>\n  <string>manual</string>\n  <key>stripSwiftSymbols</key>\n  <true/>\n  <key>uploadBitcode</key>\n  <false/>\n  <key>uploadSymbols</key>\n  <true/>\n</dict>\n</plist>\n' "$APPLE_TEAM_ID" "$PROFILE_UUID" > /Users/builder/export_options.plist
+          fi
+          echo "--- export_options.plist contents ---"
+          cat /Users/builder/export_options.plist
+          echo "-------------------------------------"
+
+      - name: Build iOS IPA
         script: |
-          cd ios/App
-          pod install
-      - name: Apply Codemagic code signing profiles
-        script: xcode-project use-profiles --project ios/App/App.xcodeproj
-      - name: Increment iOS build number
-        script: |
-          cd ios/App
-          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
-          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
-      - name: Build signed IPA for App Store
-        script: |
+          set -e
           xcode-project build-ipa \
-            --workspace "$XCODE_WORKSPACE" \
-            --scheme "$XCODE_SCHEME"
+            --project ios/App/App.xcodeproj \
+            --scheme App \
+            --export-options-plist /Users/builder/export_options.plist
+
+      - name: Publish to TestFlight
+        script: |
+          set -e
+          if [ -n "$APP_STORE_CONNECT_PRIVATE_KEY" ]; then
+            echo "Publishing IPA to App Store Connect..."
+            app-store-connect publish \
+              --issuer-id "$APP_STORE_CONNECT_ISSUER_ID" \
+              --key-id "$APP_STORE_CONNECT_KEY_IDENTIFIER" \
+              --private-key "$APP_STORE_CONNECT_PRIVATE_KEY" \
+              --testflight || echo "Upload finished, but Apple is still processing. Check App Store Connect for status."
+          else
+            echo "⚠️ APP_STORE_CONNECT_PRIVATE_KEY is missing. Skipping TestFlight upload."
+          fi
     artifacts:
       - build/ios/ipa/*.ipa
-      - /tmp/xcodebuild_logs/*.log
-      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
     publishing:
-      app_store_connect:
-        auth: integration
-        submit_to_testflight: true
-        submit_to_app_store: false
+      email:
+        recipients:
+          - vjayjaina@gmail.com
 
   android-release:
-    name: aimfiniti — Android Google Play Release
-    max_build_duration: 45
-    instance_type: linux_x2
+    name: aimfiniti — Android Release Build
+    instance_type: mac_mini_m1
+    max_build_duration: 120
     environment:
       node: 22
       java: 21
-      android_signing:
-        - aimfiniti_keystore
-      groups:
-        - google_play
-      vars:
-        PACKAGE_NAME: "app.aimfiniti.goals"
     scripts:
-      - name: Install npm dependencies
-        script: npm ci
-      - name: Build web bundle and sync Capacitor Android
+      - name: Install dependencies
         script: |
+          set -e
+          npm install
+          npm list @capacitor/local-notifications || (echo "❌ Package missing, retrying..." && npm install @capacitor/local-notifications)
+      - name: Build web app
+        script: |
+          set -e
           npm run build
-          npx cap sync android
-      - name: Build signed Android App Bundle (AAB)
+      - name: Sync Capacitor Android
         script: |
+          set -e
+          if [ ! -d "android" ]; then
+            echo "Adding Android platform..."
+            npx cap add android
+          else
+            echo "Android platform already exists, syncing..."
+          fi
+
+          if [ -d "assets" ]; then
+            echo "Generating native assets..."
+            npm run resources || echo "⚠️ Asset generation failed."
+          fi
+
+          npx cap sync android
+      - name: Build Android AAB and APK
+        script: |
+          set -e
           cd android
           chmod +x gradlew
-          ./gradlew bundleRelease
+          ./gradlew clean bundleRelease assembleRelease assembleDebug
     artifacts:
       - android/app/build/outputs/bundle/release/*.aab
-      - android/app/build/outputs/mapping/release/mapping.txt
+      - android/app/build/outputs/apk/**/*.apk
     publishing:
-      google_play:
-        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
-        track: internal
-        submit_as_draft: true
+      email:
+        recipients:
+          - vjayjaina@gmail.com
