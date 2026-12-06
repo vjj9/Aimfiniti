@@ -1,28 +1,6 @@
 workflows:
-  web-ci:
-    name: aimfiniti — Web & TypeScript Check
-    max_build_duration: 15
-    instance_type: linux_x2
-    environment:
-      node: 22
-    scripts:
-      - name: Install dependencies
-        script: |
-          set -e
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-      - name: TypeScript lint check
-        script: npm run lint
-      - name: Build production web & PWA bundle
-        script: npm run build
-    artifacts:
-      - dist/**
-
   ios-release:
-    name: aimfiniti — iOS Release Build
+    name: iOS Release Build
     instance_type: mac_mini_m1
     max_build_duration: 120
     environment:
@@ -208,7 +186,7 @@ workflows:
           - vjayjaina@gmail.com
 
   android-release:
-    name: aimfiniti — Android Release Build
+    name: Android Release Build
     instance_type: mac_mini_m1
     max_build_duration: 120
     environment:
@@ -253,3 +231,25 @@ workflows:
       email:
         recipients:
           - vjayjaina@gmail.com
+
+  web-ci:
+    name: Web & TypeScript Check
+    max_build_duration: 15
+    instance_type: linux_x2
+    environment:
+      node: 22
+    scripts:
+      - name: Install dependencies
+        script: |
+          set -e
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+      - name: TypeScript lint check
+        script: npm run lint
+      - name: Build production web & PWA bundle
+        script: npm run build
+    artifacts:
+      - dist/**
