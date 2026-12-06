@@ -30,37 +30,85 @@ workflows:
           set -e
           keychain initialize
 
+          TARGET_BUNDLE_ID="app.aimfiniti.goals"
           echo "--- Code Signing Diagnostics ---"
           [ -n "$CM_CERTIFICATE" ] && echo "✅ CM_CERTIFICATE is available" || echo "❌ CM_CERTIFICATE is MISSING"
+          [ -n "$AIMFINITI_PROVISIONING_PROFILE" ] && echo "✅ AIMFINITI_PROVISIONING_PROFILE is available" || echo "ℹ️ AIMFINITI_PROVISIONING_PROFILE not set (will check CM_PROVISIONING_PROFILE)"
           [ -n "$CM_PROVISIONING_PROFILE" ] && echo "✅ CM_PROVISIONING_PROFILE is available" || echo "❌ CM_PROVISIONING_PROFILE is MISSING"
+          [ -n "$APP_STORE_CONNECT_PRIVATE_KEY" ] && echo "✅ APP_STORE_CONNECT_PRIVATE_KEY is available" || echo "❌ APP_STORE_CONNECT_PRIVATE_KEY is MISSING"
           echo "--------------------------------"
 
           # 1. Handle Certificate (CM_CERTIFICATE)
+          CERT_P12_PATH=""
           if [ -n "$CM_CERTIFICATE" ]; then
             if [ -f "$CM_CERTIFICATE" ]; then
-              echo "CM_CERTIFICATE detected as a file path. Using directly..."
-              keychain add-certificates --certificate "$CM_CERTIFICATE" --certificate-password "${CM_CERTIFICATE_PASSWORD:-}"
+              echo "CM_CERTIFICATE detected as a file path. Copying..."
+              cp "$CM_CERTIFICATE" /tmp/certificate.p12
             else
               echo "CM_CERTIFICATE detected as base64. Decoding..."
               echo "$CM_CERTIFICATE" | base64 -D > /tmp/certificate.p12 2>/dev/null || echo "$CM_CERTIFICATE" | base64 --decode > /tmp/certificate.p12
-              keychain add-certificates --certificate /tmp/certificate.p12 --certificate-password "${CM_CERTIFICATE_PASSWORD:-}"
+            fi
+            CERT_P12_PATH="/tmp/certificate.p12"
+            keychain add-certificates --certificate "$CERT_P12_PATH" --certificate-password "${CM_CERTIFICATE_PASSWORD:-}"
+          fi
+
+          # 2. Handle Provisioning Profile (prefer AIMFINITI_PROVISIONING_PROFILE, fallback to CM_PROVISIONING_PROFILE)
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          PROFILE_SOURCE="${AIMFINITI_PROVISIONING_PROFILE:-$CM_PROVISIONING_PROFILE}"
+          PROFILE_MATCHED=false
+
+          if [ -n "$PROFILE_SOURCE" ]; then
+            if [ -f "$PROFILE_SOURCE" ]; then
+              cp "$PROFILE_SOURCE" ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+            else
+              echo "$PROFILE_SOURCE" | base64 -D > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision 2>/dev/null || echo "$PROFILE_SOURCE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+            fi
+
+            PROFILE_APP_ID=$(security cms -D -i ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision 2>/dev/null | grep -A 1 "application-identifier" | tail -n 1 | sed 's/.*<string>\(.*\)<\/string>.*/\1/' || true)
+            echo "Loaded provisioning profile application-identifier: ${PROFILE_APP_ID:-<unreadable>}"
+
+            if echo "$PROFILE_APP_ID" | grep -Eq "\.(${TARGET_BUNDLE_ID}|\*)$"; then
+              echo "✅ Provisioning profile matches $TARGET_BUNDLE_ID"
+              PROFILE_MATCHED=true
+            else
+              echo "⚠️ Loaded profile ($PROFILE_APP_ID) does NOT match $TARGET_BUNDLE_ID — removing mismatched profile..."
+              rm -f ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
             fi
           fi
 
-          # 2. Handle Provisioning Profile (CM_PROVISIONING_PROFILE)
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          if [ -n "$CM_PROVISIONING_PROFILE" ]; then
-            if [ -f "$CM_PROVISIONING_PROFILE" ]; then
-              echo "CM_PROVISIONING_PROFILE detected as a file path. Copying..."
-              cp "$CM_PROVISIONING_PROFILE" ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+          # 3. Automatically fetch or create the App Store provisioning profile for app.aimfiniti.goals via App Store Connect API
+          if [ "$PROFILE_MATCHED" = false ]; then
+            if [ -n "$APP_STORE_CONNECT_PRIVATE_KEY" ] && [ -n "$APP_STORE_CONNECT_ISSUER_ID" ] && [ -n "$APP_STORE_CONNECT_KEY_IDENTIFIER" ]; then
+              echo "🔄 Fetching/creating App Store signing files for $TARGET_BUNDLE_ID via App Store Connect API..."
+              CERT_KEY_ARGS=""
+              if [ -n "$CERT_P12_PATH" ] && [ -f "$CERT_P12_PATH" ]; then
+                if openssl pkcs12 -in "$CERT_P12_PATH" -nocerts -nodes -passin "pass:${CM_CERTIFICATE_PASSWORD:-}" -out /tmp/cert_key.pem 2>/dev/null || \
+                   openssl pkcs12 -legacy -in "$CERT_P12_PATH" -nocerts -nodes -passin "pass:${CM_CERTIFICATE_PASSWORD:-}" -out /tmp/cert_key.pem 2>/dev/null; then
+                  echo "✅ Extracted private key from CM_CERTIFICATE to reuse existing Distribution Certificate"
+                  CERT_KEY_ARGS="--certificate-key @file:/tmp/cert_key.pem"
+                fi
+              elif [ -n "$CERTIFICATE_PRIVATE_KEY" ]; then
+                CERT_KEY_ARGS="--certificate-key @env:CERTIFICATE_PRIVATE_KEY"
+              fi
+
+              # shellcheck disable=SC2086
+              app-store-connect fetch-signing-files "$TARGET_BUNDLE_ID" \
+                --type IOS_APP_STORE \
+                --issuer-id "$APP_STORE_CONNECT_ISSUER_ID" \
+                --key-id "$APP_STORE_CONNECT_KEY_IDENTIFIER" \
+                --private-key "$APP_STORE_CONNECT_PRIVATE_KEY" \
+                $CERT_KEY_ARGS \
+                --create
+
+              keychain add-certificates
             else
-              echo "CM_PROVISIONING_PROFILE detected as base64. Decoding..."
-              echo "$CM_PROVISIONING_PROFILE" | base64 -D > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision 2>/dev/null || echo "$CM_PROVISIONING_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+              echo "❌ ERROR: No matching provisioning profile for $TARGET_BUNDLE_ID and App Store Connect API credentials are missing."
+              exit 1
             fi
           fi
 
           echo "Final Profiles in folder:"
-          ls ~/Library/MobileDevice/Provisioning\ Profiles/
+          ls -la ~/Library/MobileDevice/Provisioning\ Profiles/
 
       - name: Build web app
         script: |
@@ -135,12 +183,13 @@ workflows:
           if [ -n "$PROFILE_PATH" ]; then
             security cms -D -i "$PROFILE_PATH" | grep -A 1 "application-identifier" || echo "Could not read ID from profile"
           else
-            echo "No provisioning profile found to inspect!"
+            echo "❌ No provisioning profile found!"
+            exit 1
           fi
           echo "---------------------------------------"
 
-          # Apply provisioning profiles
-          xcode-project use-profiles --verbose || true
+          # Apply provisioning profiles to the Xcode project
+          xcode-project use-profiles --project ios/App/App.xcodeproj --verbose
 
           # Locate export_options.plist or create fallback manually
           EXPORT_PLIST=$(find /Users/builder -name "export_options.plist" 2>/dev/null | head -n 1)
@@ -149,9 +198,10 @@ workflows:
             cp "$EXPORT_PLIST" /Users/builder/export_options.plist
           elif [ -z "$EXPORT_PLIST" ]; then
             echo "use-profiles did not generate export_options.plist — creating manually..."
-            PROFILE_UUID=$(find ~/Library/MobileDevice/Provisioning\ Profiles -name "*.mobileprovision" | head -n 1 | xargs -I{} sh -c 'security cms -D -i "{}" 2>/dev/null | grep -A1 "<key>UUID</key>" | tail -1 | sed "s/.*<string>\(.*\)<\/string>.*/\1/"')
-            echo "Using profile UUID: $PROFILE_UUID"
-            printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>method</key>\n  <string>app-store</string>\n  <key>teamID</key>\n  <string>%s</string>\n  <key>provisioningProfiles</key>\n  <dict>\n    <key>app.aimfiniti.goals</key>\n    <string>%s</string>\n  </dict>\n  <key>signingStyle</key>\n  <string>manual</string>\n  <key>stripSwiftSymbols</key>\n  <true/>\n  <key>uploadBitcode</key>\n  <false/>\n  <key>uploadSymbols</key>\n  <true/>\n</dict>\n</plist>\n' "$APPLE_TEAM_ID" "$PROFILE_UUID" > /Users/builder/export_options.plist
+            PROFILE_UUID=$(security cms -D -i "$PROFILE_PATH" 2>/dev/null | grep -A1 "<key>UUID</key>" | tail -1 | sed "s/.*<string>\(.*\)<\/string>.*/\1/")
+            TEAM_ID="${APPLE_TEAM_ID:-$(security cms -D -i "$PROFILE_PATH" 2>/dev/null | grep -A2 "<key>TeamIdentifier</key>" | grep "<string>" | head -1 | sed "s/.*<string>\(.*\)<\/string>.*/\1/")}"
+            echo "Using profile UUID: $PROFILE_UUID, Team ID: $TEAM_ID"
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>method</key>\n  <string>app-store</string>\n  <key>teamID</key>\n  <string>%s</string>\n  <key>provisioningProfiles</key>\n  <dict>\n    <key>app.aimfiniti.goals</key>\n    <string>%s</string>\n  </dict>\n  <key>signingStyle</key>\n  <string>manual</string>\n  <key>stripSwiftSymbols</key>\n  <true/>\n  <key>uploadBitcode</key>\n  <false/>\n  <key>uploadSymbols</key>\n  <true/>\n</dict>\n</plist>\n' "$TEAM_ID" "$PROFILE_UUID" > /Users/builder/export_options.plist
           fi
           echo "--- export_options.plist contents ---"
           cat /Users/builder/export_options.plist
