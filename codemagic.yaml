@@ -7,7 +7,13 @@ workflows:
       node: 22
     scripts:
       - name: Install dependencies
-        script: npm ci
+        script: |
+          set -e
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
       - name: TypeScript lint check
         script: npm run lint
       - name: Build production web & PWA bundle
