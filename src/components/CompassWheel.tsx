@@ -43,10 +43,10 @@ export const CompassWheel: React.FC<CompassWheelProps> = ({
   const rings = [0.33, 0.66, 1];
 
   return (
-    <div className="w-full flex items-center justify-center">
+    <div className="w-full flex items-center justify-center overflow-hidden">
       <svg
-        viewBox={`0 0 ${size} ${size}`}
-        className="w-full max-w-[300px] h-auto overflow-visible"
+        viewBox={`-56 -16 ${size + 112} ${size + 32}`}
+        className="w-full max-w-[340px] h-auto"
         role="img"
         aria-label="Life Compass Pillar Balance Chart"
       >

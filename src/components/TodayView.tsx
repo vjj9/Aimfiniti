@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
-  Bell,
   BookOpen,
   Calendar,
   CalendarClock,
   Check,
+  CheckSquare,
+  ChevronDown,
   ChevronRight,
   Compass,
   Leaf,
@@ -13,6 +14,7 @@ import {
   Pencil,
   Plus,
   Repeat,
+  Sparkles,
   Star,
   Sunrise,
   Timer,
@@ -20,16 +22,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CalendarEvent,
   DailyGoal,
   EnergyRequirement,
   ReflectionMood,
   ResolvedDailyLineage,
   TodaySectionMode,
-  TodoItem,
   VoiceTriageItem,
 } from '../types/goals';
-import { getEnergyLabel, getPriorityLabel, useGoalStore } from '../store/useGoalStore';
+import { getEnergyLabel, useGoalStore } from '../store/useGoalStore';
 import {
   addDays,
   doesRecurringEventMatchDate,
@@ -49,12 +49,9 @@ interface TodayViewProps {
   onSelectDate: (dateKey: string) => void;
   onOpenNewDaily: (presetWeeklyId?: string) => void;
   onEditDaily: (daily: DailyGoal) => void;
-  onOpenNewTodo: (presetDate?: string) => void;
-  onEditTodo: (todo: TodoItem) => void;
-  onOpenNewEvent: (presetDate?: string, presetTime?: string) => void;
-  onEditEvent: (event: CalendarEvent) => void;
   onStartFocus: (target: FocusSessionTarget) => void;
   onOpenVoiceCapture: (triageItem?: VoiceTriageItem) => void;
+  onOpenOnboarding: () => void;
   onInspectInCompass: (pillarId: string, weeklyId?: string) => void;
   onNavigateTasks: () => void;
   onNavigateCalendar: () => void;
@@ -73,12 +70,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onSelectDate,
   onOpenNewDaily,
   onEditDaily,
-  onOpenNewTodo,
-  onEditTodo,
-  onOpenNewEvent,
-  onEditEvent,
   onStartFocus,
   onOpenVoiceCapture,
+  onOpenOnboarding,
   onInspectInCompass,
   onNavigateTasks,
   onNavigateCalendar,
@@ -90,7 +84,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
     toggleLowEnergyMode,
     resolveDailyLineage,
     getWeeklyProgress,
-    getPillarBalances,
     addDailyGoal,
     toggleDailyGoalCompletion,
     toggleDailyGoalTopPriority,
@@ -99,9 +92,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
     updateDailyGoal,
     saveDailyIntention,
     toggleCommitmentHonored,
-    addTodo,
-    toggleTodoCompletion,
-    deleteTodo,
     saveReflection,
     deleteReflection,
     dismissVoiceTriageItem,
@@ -117,6 +107,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
     existingReflection?.mood || 'steady'
   );
   const [reflectionSavedFeedback, setReflectionSavedFeedback] = useState(false);
+
+  // Collapsible drawers keep Today calm and compact on iPhone without hiding anything
+  const [reflectionOpen, setReflectionOpen] = useState(false);
+  const [commitmentsOpen, setCommitmentsOpen] = useState(false);
+  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null);
+  const [sampleBannerDismissed, setSampleBannerDismissed] = useState(false);
 
   // Morning intention (one calm sentence for the selected date)
   const storedIntention = data.dailyIntentions[selectedDate] || '';
@@ -149,20 +145,18 @@ export const TodayView: React.FC<TodayViewProps> = ({
   }, [tomorrowWeeklyId, data.weeklyGoals]);
 
   const [showPausedInLowEnergy, setShowPausedInLowEnergy] = useState(false);
-  const [showDeferredTodos, setShowDeferredTodos] = useState(false);
-  const [expandedTranscriptId, setExpandedTranscriptId] = useState<string | null>(null);
-  const [quickTodoOpen, setQuickTodoOpen] = useState(false);
-  const [quickTodoTitle, setQuickTodoTitle] = useState('');
 
   const todayKey = getTodayKey();
   const tomorrowKey = addDays(selectedDate, 1);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
-  const listMap = useMemo(
-    () => new Map(data.todoLists.map((l) => [l.id, l])),
-    [data.todoLists]
-  );
   const pillarMap = useMemo(
     () => new Map(data.pillars.map((p) => [p.id, p])),
+    [data.pillars]
+  );
+
+  // Detect default sample seed data so users who tapped "Explore sample data" can start Guided Setup in 1 tap
+  const isExploringSampleData = useMemo(
+    () => data.pillars.some((p) => p.id === 'pillar-spirituality' || p.id === 'pillar-health'),
     [data.pillars]
   );
 
@@ -229,101 +223,35 @@ export const TodayView: React.FC<TodayViewProps> = ({
     };
   }, [resolvedGoalsForDate, lowEnergyMode]);
 
-  // Independent To-Do items due on the selected date (never affect goal roll-ups)
-  const todosForDate = useMemo(() => {
-    const priorityRank = { high: 0, normal: 1, low: 2 };
-    return data.todos
-      .filter((t) => t.dueDate === selectedDate)
-      .sort((a, b) => {
-        if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
-        return priorityRank[a.priority] - priorityRank[b.priority];
-      });
-  }, [data.todos, selectedDate]);
+  // Compact jump counts for Tasks & Calendar (no duplicate cards on Today)
+  const openTodosTodayCount = useMemo(
+    () => data.todos.filter((t) => !t.isCompleted && t.dueDate === selectedDate).length,
+    [data.todos, selectedDate]
+  );
 
-  // In Low-Energy Mode, surface essential (high-priority or already completed) to-dos and gently tuck away lower-priority errands
-  const { visibleTodos, deferredTodos } = useMemo(() => {
-    if (!lowEnergyMode) {
-      return { visibleTodos: todosForDate, deferredTodos: [] as TodoItem[] };
-    }
-    const essential = todosForDate.filter((t) => t.priority === 'high' || t.isCompleted);
-    const deferred = todosForDate.filter((t) => t.priority !== 'high' && !t.isCompleted);
-    return { visibleTodos: essential, deferredTodos: deferred };
-  }, [todosForDate, lowEnergyMode]);
-
-  // Today's Schedule: unified chronological timeline combining Calendar Events, Goals & To-Dos
-  const scheduleEntries = useMemo(() => {
-    const entries: Array<{
-      id: string;
-      time: string;
-      endTime?: string;
-      title: string;
-      subtitle: string;
-      colorHex: string;
-      pillarId?: string;
-      kind: 'event' | 'goal' | 'todo';
-      isCompleted: boolean;
-      hasReminder: boolean;
-      event?: CalendarEvent;
-      goal?: DailyGoal;
-      todo?: TodoItem;
-    }> = [];
-
+  const calendarSummaryForDate = useMemo(() => {
+    const timed: Array<{ time: string; title: string }> = [];
     for (const ev of data.events) {
       if (doesRecurringEventMatchDate(ev.date, ev.recurrence, selectedDate)) {
-        const rec = getRecurrenceLabel(ev.recurrence);
-        entries.push({
-          id: `sch-ev-${ev.id}-${selectedDate}`,
-          time: ev.startTime,
-          endTime: ev.endTime,
-          title: ev.title,
-          subtitle: rec
-            ? `${ev.location || 'Calendar event'} · ${rec}`
-            : ev.location || 'Calendar event',
-          colorHex: ev.colorHex || '#2F5E7A',
-          kind: 'event',
-          isCompleted: false,
-          hasReminder: ev.reminderMinutesBefore !== undefined,
-          event: ev,
-        });
+        timed.push({ time: ev.startTime, title: ev.title });
       }
     }
-
     for (const g of visibleGoals) {
-      if (g.daily.scheduledTime) {
-        entries.push({
-          id: `sch-goal-${g.daily.id}`,
-          time: g.daily.scheduledTime,
-          title: g.daily.title,
-          subtitle: g.pillar.name,
-          colorHex: g.pillar.colorHex,
-          pillarId: g.pillar.id,
-          kind: 'goal',
-          isCompleted: g.daily.isCompleted,
-          hasReminder: g.daily.reminderMinutesBefore !== undefined,
-          goal: g.daily,
-        });
+      if (g.daily.scheduledTime && !g.daily.isCompleted) {
+        timed.push({ time: g.daily.scheduledTime, title: g.daily.title });
       }
     }
-
-    for (const t of visibleTodos) {
-      if (t.scheduledTime) {
-        const list = listMap.get(t.listId);
-        entries.push({
-          id: `sch-todo-${t.id}`,
-          time: t.scheduledTime,
-          title: t.title,
-          subtitle: list ? `${list.name} to-do` : 'Personal to-do',
-          colorHex: list?.colorHex || '#647281',
-          kind: 'todo',
-          isCompleted: t.isCompleted,
-          hasReminder: t.reminderMinutesBefore !== undefined,
-          todo: t,
-        });
+    for (const t of data.todos) {
+      if (!t.isCompleted && t.dueDate === selectedDate && t.scheduledTime) {
+        timed.push({ time: t.scheduledTime, title: t.title });
       }
     }
-
-    return entries.sort((a, b) => a.time.localeCompare(b.time));
-  }, [data.events, selectedDate, visibleGoals, visibleTodos, listMap]);
+    timed.sort((a, b) => a.time.localeCompare(b.time));
+    return {
+      count: timed.length,
+      next: timed[0] || null,
+    };
+  }, [data.events, data.todos, selectedDate, visibleGoals]);
 
   // Optional Weekly / Pillar sectioned grouping when user switches away from flat List view
   const groupedSections = useMemo(() => {
@@ -335,7 +263,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
         {
           id: string;
           title: string;
-          subtitle: string;
           pillarColor: string;
           pillarIcon: ResolvedDailyLineage['pillar']['iconName'];
           pillarId: string;
@@ -352,7 +279,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
           grouped.set(key, {
             id: key,
             title: entry.weekly.title,
-            subtitle: `${entry.pillar.name} · ${entry.monthly.title}`,
             pillarColor: entry.pillar.colorHex,
             pillarIcon: entry.pillar.iconName,
             pillarId: entry.pillar.id,
@@ -371,7 +297,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
       {
         id: string;
         title: string;
-        subtitle: string;
         pillarColor: string;
         pillarIcon: ResolvedDailyLineage['pillar']['iconName'];
         pillarId: string;
@@ -387,7 +312,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
         grouped.set(key, {
           id: key,
           title: entry.pillar.name,
-          subtitle: entry.longTerm.title,
           pillarColor: entry.pillar.colorHex,
           pillarIcon: entry.pillar.iconName,
           pillarId: entry.pillar.id,
@@ -407,31 +331,19 @@ export const TodayView: React.FC<TodayViewProps> = ({
     });
   }, [visibleGoals, sectionMode, getWeeklyProgress]);
 
-  const pillarBalances = useMemo(
-    () => getPillarBalances(selectedDate),
-    [getPillarBalances, selectedDate]
-  );
-
   const completedGoalsCount = visibleGoals.filter((i) => i.daily.isCompleted).length;
   const totalGoalsCount = visibleGoals.length;
   const goalsProgressPercent =
     totalGoalsCount > 0 ? Math.round((completedGoalsCount / totalGoalsCount) * 100) : 0;
 
+  const honoredCommitmentsCount = useMemo(
+    () => data.commitments.filter((c) => c.honoredDates.includes(selectedDate)).length,
+    [data.commitments, selectedDate]
+  );
+
   const unfinishedEarlierCount = useMemo(() => {
     return data.dailyGoals.filter((d) => !d.isCompleted && d.scheduledDate < todayKey).length;
   }, [data.dailyGoals, todayKey]);
-
-  const handleQuickAddTodo = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickTodoTitle.trim()) return;
-    addTodo({
-      title: quickTodoTitle.trim(),
-      dueDate: selectedDate,
-      priority: 'normal',
-    });
-    setQuickTodoTitle('');
-    setQuickTodoOpen(false);
-  };
 
   const cycleEnergyLevel = (daily: DailyGoal) => {
     const next: Record<EnergyRequirement, EnergyRequirement> = {
@@ -444,24 +356,24 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   const renderGoalRow = (entry: ResolvedDailyLineage, compactLineage: boolean) => {
     const { daily, pillar } = entry;
-    const isTranscriptOpen = expandedTranscriptId === daily.id;
+    const isExpanded = expandedGoalId === daily.id;
 
     return (
       <li
         key={daily.id}
-        className={`py-3.5 transition-colors duration-150 ${
-          daily.isCompleted ? 'opacity-75' : ''
+        className={`py-3 transition-colors duration-150 ${
+          daily.isCompleted ? 'opacity-70' : ''
         }`}
       >
-        <div className="flex items-start gap-3">
-          {/* Circular Goal Checkbox (visually distinct from square To-Do checkboxes) */}
+        <div className="flex items-start gap-2.5">
+          {/* Circular Goal Checkbox */}
           <button
             type="button"
             role="checkbox"
             aria-checked={daily.isCompleted}
             aria-label={`Mark goal "${daily.title}" as ${daily.isCompleted ? 'incomplete' : 'complete'}`}
             onClick={() => toggleDailyGoalCompletion(daily.id)}
-            className="min-w-[44px] min-h-[44px] -ml-2.5 -mt-1.5 flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5E7A]/40 shrink-0 group"
+            className="min-w-[40px] min-h-[40px] -ml-2 -mt-1 flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5E7A]/40 shrink-0 group"
           >
             <span
               className={`w-[22px] h-[22px] rounded-full border-2 flex items-center justify-center transition-all duration-150 ${
@@ -474,104 +386,48 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </span>
           </button>
 
-          <div className="flex-1 min-w-0 pt-0.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <p
-                className={`text-[15px] leading-snug font-medium transition-colors ${
-                  daily.isCompleted ? 'line-through text-[#8995A3]' : 'text-[#17212B]'
-                }`}
-              >
-                {daily.title}
-              </p>
+          {/* Tap title area to reveal Edit / Tomorrow / Delete / Compass actions */}
+          <button
+            type="button"
+            onClick={() => setExpandedGoalId(isExpanded ? null : daily.id)}
+            className="flex-1 min-w-0 text-left pt-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5E7A]/30 rounded-lg"
+          >
+            <p
+              className={`text-[15px] leading-snug font-medium break-words ${
+                daily.isCompleted ? 'line-through text-[#8995A3]' : 'text-[#17212B]'
+              }`}
+            >
+              {daily.title}
+            </p>
 
-              <div className="flex items-center gap-2 text-xs text-[#6B7785] shrink-0">
-                {daily.scheduledTime && (
-                  <>
-                    <span className="font-mono tabular-nums text-[#4E5C6B]">
-                      {formatTime12h(daily.scheduledTime)}
-                    </span>
-                    <span aria-hidden="true" className="text-[#BCC5D0]">
-                      ·
-                    </span>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => cycleEnergyLevel(daily)}
-                  className="hover:text-[#17212B] transition-colors whitespace-nowrap"
-                  title="Tap to cycle energy level"
-                >
-                  {getEnergyLabel(daily.energyLevel)}
-                </button>
-                {daily.recurrence && daily.recurrence !== 'none' && (
-                  <>
-                    <span aria-hidden="true" className="text-[#BCC5D0]">
-                      ·
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[#5B6775] whitespace-nowrap">
-                      <Repeat size={11} />
-                      <span>{getRecurrenceLabel(daily.recurrence)}</span>
-                    </span>
-                  </>
-                )}
-                {daily.voiceTranscript && (
-                  <>
-                    <span aria-hidden="true" className="text-[#BCC5D0]">
-                      ·
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedTranscriptId(isTranscriptOpen ? null : daily.id)
-                      }
-                      className="inline-flex items-center gap-1 text-[#2F5E7A] hover:underline whitespace-nowrap"
-                    >
-                      <Mic size={11} />
-                      <span>Voice</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Clean unboxed Pillar · Long-Term lineage */}
-            <div className="mt-1">
-              {compactLineage ? (
-                <button
-                  type="button"
-                  onClick={() => onInspectInCompass(pillar.id, entry.weekly.id)}
-                  className="text-left text-xs text-[#5B6775] hover:underline underline-offset-2 inline-flex items-center gap-1.5 max-w-full"
-                >
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#647281]">
+              {compactLineage && (
+                <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: pillar.colorHex }}
                     aria-hidden="true"
                   />
-                  <span className="font-medium text-[#45515E] shrink-0">{pillar.name}</span>
-                  <span aria-hidden="true" className="text-[#A4AEBA]">
-                    ·
-                  </span>
-                  <span className="truncate">{entry.longTerm.title}</span>
-                </button>
-              ) : (
-                <LineageBreadcrumb
-                  lineage={entry}
-                  hideWeekly={sectionMode === 'weekly'}
-                  hidePillar={sectionMode === 'pillar'}
-                  onInspectPillar={onInspectInCompass}
-                />
+                  <span className="font-medium text-[#45515E] truncate">{pillar.name}</span>
+                </span>
+              )}
+              {daily.scheduledTime && (
+                <span className="font-mono tabular-nums text-[#4E5C6B]">
+                  {formatTime12h(daily.scheduledTime)}
+                </span>
+              )}
+              <span>{getEnergyLabel(daily.energyLevel)}</span>
+              {daily.recurrence && daily.recurrence !== 'none' && (
+                <span className="inline-flex items-center gap-1 text-[#5B6775]">
+                  <Repeat size={11} />
+                  <span>{getRecurrenceLabel(daily.recurrence)}</span>
+                </span>
               )}
             </div>
+          </button>
 
-            {isTranscriptOpen && daily.voiceTranscript && (
-              <p className="mt-2 text-xs text-[#546270] italic bg-[#F5F7FA] px-3 py-2 rounded-lg">
-                “{daily.voiceTranscript}”
-              </p>
-            )}
-          </div>
-
-          {/* Subtle row actions */}
-          <div className="flex items-center gap-0.5 shrink-0 -mr-1">
+          {/* Only 2 primary quick actions on the row (zero crowding on iPhone) */}
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -589,112 +445,167 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   : `Pin "${daily.title}" to Daily Top 3`
               }
               title={daily.isTopPriority ? 'Pinned in Daily Top 3' : 'Pin to Daily Top 3'}
-              className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg transition-colors ${
+              className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors ${
                 daily.isTopPriority
                   ? 'text-[#B47A2C] bg-[#FBF5EA]'
                   : 'text-[#94A0AD] hover:text-[#B47A2C] hover:bg-[#FBF5EA]'
               }`}
             >
-              <Star
-                size={14}
-                fill={daily.isTopPriority ? 'currentColor' : 'none'}
-              />
+              <Star size={15} fill={daily.isTopPriority ? 'currentColor' : 'none'} />
             </button>
             {!daily.isCompleted && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onStartFocus({
-                      id: daily.id,
-                      kind: 'goal',
-                      title: daily.title,
-                      subtitle: `${pillar.name} · ${entry.weekly.title}`,
-                      colorHex: pillar.colorHex,
-                      pillarId: pillar.id,
-                      defaultMinutes: daily.durationMinutes || 25,
-                    })
-                  }
-                  aria-label={`Start focus timer for "${daily.title}"`}
-                  title="Start Calm Focus Timer"
-                  className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#2E9A74] hover:bg-[#EEF6F2] transition-colors"
-                >
-                  <Timer size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    rescheduleDailyGoal(daily.id, addDays(daily.scheduledDate, 1))
-                  }
-                  aria-label={`Move "${daily.title}" to tomorrow`}
-                  title="Move gently to tomorrow"
-                  className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#17212B] hover:bg-[#EFF2F6] transition-colors"
-                >
-                  <CalendarClock size={14} />
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() =>
+                  onStartFocus({
+                    id: daily.id,
+                    kind: 'goal',
+                    title: daily.title,
+                    subtitle: `${pillar.name} · ${entry.weekly.title}`,
+                    colorHex: pillar.colorHex,
+                    pillarId: pillar.id,
+                    defaultMinutes: daily.durationMinutes || 25,
+                  })
+                }
+                aria-label={`Start focus timer for "${daily.title}"`}
+                title="Start Calm Focus Timer"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#2E9A74] hover:bg-[#EEF6F2] transition-colors"
+              >
+                <Timer size={15} />
+              </button>
             )}
-            <button
-              type="button"
-              onClick={() => onEditDaily(daily)}
-              aria-label={`Edit "${daily.title}"`}
-              title="Edit goal & time slot"
-              className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#17212B] hover:bg-[#EFF2F6] transition-colors"
-            >
-              <Pencil size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={() => deleteDailyGoal(daily.id)}
-              aria-label={`Delete "${daily.title}"`}
-              title="Delete goal"
-              className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#B4434E] hover:bg-[#FBF1F2] transition-colors"
-            >
-              <Trash2 size={13} />
-            </button>
           </div>
         </div>
+
+        {/* Progressive disclosure drawer when goal row is tapped */}
+        {isExpanded && (
+          <div className="mt-2.5 ml-8 rounded-xl bg-[#F7F9FB] border border-[#EAEFF4] p-3 space-y-2.5">
+            <LineageBreadcrumb
+              lineage={entry}
+              hideWeekly={sectionMode === 'weekly'}
+              hidePillar={sectionMode === 'pillar'}
+              onInspectPillar={onInspectInCompass}
+            />
+
+            {daily.voiceTranscript && (
+              <p className="text-xs text-[#546270] italic bg-white px-2.5 py-1.5 rounded-lg border border-[#ECEFF4]">
+                “{daily.voiceTranscript}”
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => cycleEnergyLevel(daily)}
+                className="min-h-[32px] px-2.5 rounded-lg bg-white border border-[#DCE2EA] text-xs font-medium text-[#354250] hover:bg-[#F1F4F8]"
+              >
+                Energy: {getEnergyLabel(daily.energyLevel)}
+              </button>
+              {!daily.isCompleted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    rescheduleDailyGoal(daily.id, addDays(daily.scheduledDate, 1));
+                    setExpandedGoalId(null);
+                  }}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-white border border-[#DCE2EA] text-xs font-medium text-[#354250] hover:bg-[#F1F4F8] inline-flex items-center gap-1"
+                >
+                  <CalendarClock size={12} />
+                  <span>Tomorrow</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onEditDaily(daily)}
+                className="min-h-[32px] px-2.5 rounded-lg bg-white border border-[#DCE2EA] text-xs font-medium text-[#354250] hover:bg-[#F1F4F8] inline-flex items-center gap-1"
+              >
+                <Pencil size={12} />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteDailyGoal(daily.id);
+                  setExpandedGoalId(null);
+                }}
+                className="min-h-[32px] px-2.5 rounded-lg bg-white border border-[#EBCAD0] text-xs font-medium text-[#B4434E] hover:bg-[#FBF1F2] inline-flex items-center gap-1"
+              >
+                <Trash2 size={12} />
+                <span>Delete</span>
+              </button>
+            </div>
+          </div>
+        )}
       </li>
     );
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 pb-28 lg:pb-12">
-      {/* Top Header: Date + Make today count. + Primary Action */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5">
-        <div>
-          <p className="text-sm text-[#647281] mb-1">{formatLongDate(selectedDate)}</p>
-          <h1 className="text-2xl sm:text-[32px] font-bold tracking-tight text-[#17212B] leading-tight">
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 pb-28 lg:pb-12">
+      {/* Sample Data Quick-Setup Banner (lets users who clicked "Use sample data" set up their own Compass in 1 tap) */}
+      {isExploringSampleData && !sampleBannerDismissed && (
+        <div className="mb-4 rounded-xl bg-[#EEF4F8] border border-[#D4E2EC] px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onOpenOnboarding}
+            className="flex items-center gap-2 text-left text-xs text-[#23455C] min-w-0 flex-1"
+          >
+            <Sparkles size={14} className="text-[#2F5E7A] shrink-0" />
+            <span className="truncate">
+              Exploring sample data ·{' '}
+              <strong className="font-semibold underline underline-offset-2">
+                Set up my Compass
+              </strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSampleBannerDismissed(true)}
+            aria-label="Dismiss sample data notice"
+            className="min-w-[28px] min-h-[28px] flex items-center justify-center rounded-lg text-[#5B7285] hover:text-[#17212B] shrink-0"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Compact Top Header */}
+      <div className="flex items-end justify-between gap-3 pb-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-0.5">
+            <p className="text-xs sm:text-sm text-[#647281] truncate">
+              {formatLongDate(selectedDate)}
+            </p>
+            {selectedDate !== todayKey && (
+              <button
+                type="button"
+                onClick={() => onSelectDate(todayKey)}
+                className="text-xs font-medium text-[#2F5E7A] hover:underline shrink-0"
+              >
+                Today
+              </button>
+            )}
+          </div>
+          <h1 className="text-xl sm:text-[30px] font-bold tracking-tight text-[#17212B] leading-tight">
             {selectedDate === todayKey
               ? 'Make today count.'
               : `Focus for ${formatShortDate(selectedDate)}.`}
           </h1>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => onOpenNewDaily()}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#18222F] text-white text-sm font-medium hover:bg-[#243245] active:scale-[0.99] transition-all duration-150 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Plus size={16} />
-            <span>Add Goal</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenVoiceCapture()}
-            aria-label="Capture by voice"
-            title="Voice Capture"
-            className="min-h-[42px] min-w-[42px] rounded-xl border border-[#DCE2EA] bg-white text-[#283544] hover:bg-[#F4F6F9] transition-colors flex items-center justify-center shrink-0"
-          >
-            <Mic size={17} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onOpenNewDaily()}
+          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#18222F] text-white text-xs sm:text-sm font-medium hover:bg-[#243245] active:scale-[0.98] transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <Plus size={15} />
+          <span>Add Goal</span>
+        </button>
       </div>
 
-      {/* Horizontal 7-Day Week Scroller */}
+      {/* Zero-Scroll 7-Column Week Strip (fits cleanly inside iPhone 16 Pro width) */}
       <div
-        className="flex items-center gap-1.5 overflow-x-auto pb-4 -mx-1 px-1"
+        className="grid grid-cols-7 gap-1 sm:gap-1.5 pb-4"
         role="tablist"
         aria-label="Days of the week"
       >
@@ -710,24 +621,24 @@ export const TodayView: React.FC<TodayViewProps> = ({
               role="tab"
               aria-selected={isSelected}
               onClick={() => onSelectDate(day.dateKey)}
-              className={`min-w-[52px] min-h-[52px] px-2.5 py-1.5 rounded-xl flex flex-col items-center justify-center transition-all duration-150 shrink-0 ${
+              className={`min-w-0 min-h-[52px] px-1 py-1.5 rounded-xl flex flex-col items-center justify-center transition-all duration-150 ${
                 isSelected
                   ? 'bg-[#18222F] text-white'
                   : 'bg-white border border-[#E6E9ED] text-[#354250] hover:border-[#C9D1DB]'
               }`}
             >
               <span
-                className={`text-[11px] font-medium ${
+                className={`text-[10px] sm:text-[11px] font-medium ${
                   isSelected ? 'text-[#B9C5D3]' : 'text-[#6D7A88]'
                 }`}
               >
                 {day.shortDay}
               </span>
-              <span className="text-sm font-semibold font-mono tabular-nums">
+              <span className="text-xs sm:text-sm font-semibold font-mono tabular-nums">
                 {day.dayNumber}
               </span>
               <span
-                className={`text-[10px] font-mono tabular-nums ${
+                className={`text-[9px] sm:text-[10px] font-mono tabular-nums ${
                   isSelected
                     ? 'text-[#9FB0C2]'
                     : dayGoals.length > 0 && dayDone === dayGoals.length
@@ -740,43 +651,33 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </button>
           );
         })}
-        {selectedDate !== todayKey && (
-          <button
-            type="button"
-            onClick={() => onSelectDate(todayKey)}
-            className="ml-1 px-3 min-h-[44px] text-xs font-medium text-[#2F5E7A] hover:underline whitespace-nowrap shrink-0"
-          >
-            Back to Today
-          </button>
-        )}
       </div>
 
-      {/* Main Responsive 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Primary Unified Today Canvas (Goals + To-Do + Schedule) */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Unified Calm Today Card */}
-          <div className="rounded-2xl bg-white border border-[#E4E8EE] px-5 sm:px-7 py-5 sm:py-6 space-y-7">
-            {/* Prominent Full-Width Low-Energy Mode Row */}
+      {/* Main Responsive Workspace (Today owns Daily Goals, Intention, Commitments & Reflection—zero tab duplication) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-7 items-start">
+        {/* Primary Column: Low-Energy Mode + Morning Intention + Today's Goals */}
+        <div className="lg:col-span-8 space-y-4">
+          <div className="rounded-2xl bg-white border border-[#E4E8EE] px-4 sm:px-6 py-4 sm:py-5 space-y-4">
+            {/* Compact Low-Energy Mode Switch */}
             <div
-              className={`rounded-xl px-4 py-3.5 transition-colors duration-200 flex items-center justify-between gap-4 ${
+              className={`rounded-xl px-3.5 py-2.5 transition-colors duration-200 flex items-center justify-between gap-3 ${
                 lowEnergyMode
                   ? 'bg-[#EAF4F0] border border-[#C6E1D5]'
                   : 'bg-[#F7F9FB] border border-[#ECEFF4]'
               }`}
             >
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <Leaf
-                  size={20}
+                  size={18}
                   className={lowEnergyMode ? 'text-[#227D5D] shrink-0' : 'text-[#2E9A74] shrink-0'}
                 />
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#17212B]">Low-Energy Mode</p>
-                  <p className="text-xs text-[#5B6775] mt-0.5">
+                  <p className="text-xs sm:text-sm font-semibold text-[#17212B]">Low-Energy Mode</p>
+                  <p className="text-[11px] sm:text-xs text-[#5B6775] truncate">
                     {lowEnergyMode
                       ? usingMinimumViableFallback
-                        ? `Small steps still count · showing ${visibleGoals.length} gentle focus item${visibleGoals.length === 1 ? '' : 's'}.`
-                        : `Small steps still count · ${pausedGoals.length} higher-effort goal${pausedGoals.length === 1 ? '' : 's'} paused without penalty.`
+                        ? `Showing ${visibleGoals.length} gentle step${visibleGoals.length === 1 ? '' : 's'}`
+                        : `${pausedGoals.length} higher-effort paused gently`
                       : 'Small steps still count.'}
                   </p>
                 </div>
@@ -788,7 +689,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 aria-checked={lowEnergyMode}
                 aria-label="Toggle Low-Energy Mode"
                 onClick={toggleLowEnergyMode}
-                className="min-w-[52px] min-h-[44px] flex items-center justify-end shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E9A74]/40 rounded-xl"
+                className="min-w-[48px] min-h-[38px] flex items-center justify-end shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E9A74]/40 rounded-xl"
               >
                 <span
                   className={`inline-flex items-center w-11 h-6 rounded-full p-0.5 transition-colors duration-200 ${
@@ -804,53 +705,46 @@ export const TodayView: React.FC<TodayViewProps> = ({
               </button>
             </div>
 
-            {/* Morning Intention (single quiet editorial line) */}
-            <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#FAFBFD] border border-[#EAEFF4]">
-              <Sunrise size={16} className="text-[#7C5891] shrink-0" />
-              <div className="min-w-0 flex-1">
-                <label htmlFor="morning-intention-input" className="sr-only">
-                  Morning intention
-                </label>
-                <input
-                  id="morning-intention-input"
-                  type="text"
-                  value={intentionDraft}
-                  onChange={(e) => setIntentionDraft(e.target.value)}
-                  onBlur={() => saveDailyIntention(selectedDate, intentionDraft)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  placeholder="Morning intention: What matters most today?"
-                  className="w-full bg-transparent text-sm text-[#17212B] placeholder:text-[#8A96A4] focus:outline-none"
-                />
-              </div>
-              {intentionDraft.trim() && (
-                <span className="hidden sm:inline text-[11px] text-[#7B8794] shrink-0">
-                  Intention
-                </span>
-              )}
+            {/* Morning Intention */}
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#FAFBFD] border border-[#EAEFF4]">
+              <Sunrise size={15} className="text-[#7C5891] shrink-0" />
+              <label htmlFor="morning-intention-input" className="sr-only">
+                Morning intention
+              </label>
+              <input
+                id="morning-intention-input"
+                type="text"
+                value={intentionDraft}
+                onChange={(e) => setIntentionDraft(e.target.value)}
+                onBlur={() => saveDailyIntention(selectedDate, intentionDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="Morning intention: What matters most today?"
+                className="w-full min-w-0 bg-transparent text-sm text-[#17212B] placeholder:text-[#8A96A4] focus:outline-none"
+              />
             </div>
 
-            {/* 1. TODAY'S GOALS (Strategic Hierarchy + Daily Top 3) */}
+            {/* TODAY'S GOALS */}
             <section aria-labelledby="today-goals-heading">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <h2 id="today-goals-heading" className="text-base font-semibold text-[#17212B]">
                     Today&apos;s goals
                   </h2>
                   {top3GoalsForDate.length > 0 && (
-                    <span className="text-xs font-mono tabular-nums text-[#9B6B27] inline-flex items-center gap-1">
+                    <span className="text-xs font-mono tabular-nums text-[#9B6B27] inline-flex items-center gap-1 shrink-0">
                       <Star size={12} fill="currentColor" />
-                      <span>Top {top3GoalsForDate.length}/3</span>
+                      <span>{top3GoalsForDate.length}/3</span>
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <span className="text-xs font-mono tabular-nums text-[#647281]">
-                    {completedGoalsCount} of {totalGoalsCount} completed
+                    {completedGoalsCount}/{totalGoalsCount}
                   </span>
                   <div
                     className="hidden sm:inline-flex items-center p-0.5 bg-[#F0F3F6] rounded-lg"
@@ -881,8 +775,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 </div>
               </div>
 
-              {/* Clean Mint-Teal Progress Bar */}
-              <div className="w-full h-1.5 bg-[#EEF2F5] rounded-full mt-3 mb-2 overflow-hidden">
+              {/* Clean Progress Bar */}
+              <div className="w-full h-1.5 bg-[#EEF2F5] rounded-full mt-2.5 mb-1.5 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[#2E9A74] transition-all duration-300"
                   style={{ width: `${goalsProgressPercent}%` }}
@@ -903,23 +797,15 @@ export const TodayView: React.FC<TodayViewProps> = ({
                       : 'No aligned goals scheduled for this day'}
                   </p>
                   <p className="text-xs text-[#647281] mt-1">
-                    Every daily goal connects upward to a Weekly Focus and Life Compass Pillar.
+                    Tap Add Goal to connect a small step to your Life Compass.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onOpenNewDaily()}
-                    className="mt-3 min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#243245] transition-colors inline-flex items-center gap-1.5"
-                  >
-                    <Plus size={14} />
-                    <span>Add Linked Daily Goal</span>
-                  </button>
                 </div>
               ) : sectionMode === 'flat' ? (
                 <ul className="divide-y divide-[#F2F5F8]">
                   {visibleGoals.map((entry) => renderGoalRow(entry, true))}
                 </ul>
               ) : (
-                <div className="mt-3 space-y-5">
+                <div className="mt-3 space-y-4">
                   {groupedSections.map((sec) => (
                     <div key={sec.id}>
                       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#EEF2F6]">
@@ -952,7 +838,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
               {/* Optional peek at paused higher-effort goals during Low-Energy Mode */}
               {lowEnergyMode && pausedGoals.length > 0 && (
-                <div className="mt-3 pt-3 border-t border-[#F0F3F7]">
+                <div className="mt-2.5 pt-2.5 border-t border-[#F0F3F7]">
                   <button
                     type="button"
                     onClick={() => setShowPausedInLowEnergy((v) => !v)}
@@ -968,7 +854,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                       {pausedGoals.map((entry) => (
                         <li
                           key={entry.daily.id}
-                          className="flex items-center justify-between gap-3 py-1.5 text-xs text-[#5B6775]"
+                          className="flex items-center justify-between gap-3 py-1 text-xs text-[#5B6775]"
                         >
                           <span className="truncate">
                             {entry.daily.title} · {entry.pillar.name}
@@ -980,7 +866,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                             }
                             className="font-medium text-[#2F5E7A] hover:underline whitespace-nowrap shrink-0"
                           >
-                            Pull into today
+                            Pull in
                           </button>
                         </li>
                       ))}
@@ -989,533 +875,62 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 </div>
               )}
             </section>
+          </div>
 
-            {/* 2. TO-DO LIST (Independent everyday errands — square checkboxes) */}
-            <section
-              aria-labelledby="today-todo-heading"
-              className="pt-6 border-t border-[#E8ECF1]"
+          {/* Slim 2-Tile Jump Strip to Tasks & Calendar (replaces duplicated full sections) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onNavigateTasks}
+              className="min-w-0 rounded-2xl bg-white border border-[#E4E8EE] px-3.5 py-3 text-left hover:border-[#CBD4DF] transition-colors flex items-center justify-between gap-2"
             >
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <div className="flex items-baseline gap-2.5">
-                  <h2 id="today-todo-heading" className="text-base font-semibold text-[#17212B]">
-                    To-do list
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={onNavigateTasks}
-                    className="text-xs text-[#647281] hover:text-[#2F5E7A] transition-colors whitespace-nowrap"
-                  >
-                    All tasks →
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setQuickTodoOpen((v) => !v)}
-                  aria-label="Quick add to-do item"
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#45515E] hover:text-[#17212B] hover:bg-[#F2F5F8] transition-colors"
-                >
-                  <Plus size={18} />
-                </button>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#17212B] flex items-center gap-1.5">
+                  <CheckSquare size={14} className="text-[#2F5E7A] shrink-0" />
+                  <span>Tasks</span>
+                </p>
+                <p className="text-[11px] text-[#647281] truncate mt-0.5">
+                  {openTodosTodayCount > 0
+                    ? `${openTodosTodayCount} due today`
+                    : 'Clear for today'}
+                </p>
               </div>
+              <ChevronRight size={15} className="text-[#94A0AD] shrink-0" />
+            </button>
 
-              {quickTodoOpen && (
-                <form
-                  onSubmit={handleQuickAddTodo}
-                  className="mb-3 flex items-center gap-2 pt-1"
-                >
-                  <input
-                    type="text"
-                    autoFocus
-                    value={quickTodoTitle}
-                    onChange={(e) => setQuickTodoTitle(e.target.value)}
-                    placeholder="Add a quick errand (e.g., Pick up groceries)…"
-                    className="flex-1 min-h-[42px] rounded-xl border border-[#D8DFE8] bg-[#FAFBFD] px-3.5 py-2 text-sm text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2F5E7A]/30"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!quickTodoTitle.trim()}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 whitespace-nowrap"
-                  >
-                    Add
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickTodoOpen(false);
-                      onOpenNewTodo(selectedDate);
-                    }}
-                    className="min-h-[42px] px-3 py-2 rounded-xl border border-[#DCE2EA] text-xs font-medium text-[#45515E] hover:bg-[#F5F7FA] whitespace-nowrap"
-                  >
-                    Details
-                  </button>
-                </form>
-              )}
-
-              {visibleTodos.length === 0 ? (
-                <div className="py-3 flex items-center justify-between gap-3 text-xs text-[#6B7785]">
-                  <span>
-                    {lowEnergyMode && deferredTodos.length > 0
-                      ? `${deferredTodos.length} lower-priority errand${deferredTodos.length === 1 ? '' : 's'} tucked away in Low-Energy Mode.`
-                      : 'No general to-dos due on this day.'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setQuickTodoOpen(true)}
-                    className="font-medium text-[#2F5E7A] hover:underline whitespace-nowrap"
-                  >
-                    + Add to-do
-                  </button>
-                </div>
-              ) : (
-                <ul className="divide-y divide-[#F3F5F8]">
-                  {visibleTodos.map((todo) => {
-                    const list = listMap.get(todo.listId);
-                    return (
-                      <li
-                        key={todo.id}
-                        className="py-2.5 flex items-center justify-between gap-3 group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          {/* Plain Square Checkbox (visually distinct from Goal circles) */}
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={todo.isCompleted}
-                            aria-label={`Mark to-do "${todo.title}" as ${todo.isCompleted ? 'incomplete' : 'complete'}`}
-                            onClick={() => toggleTodoCompletion(todo.id)}
-                            className="min-w-[40px] min-h-[40px] -ml-2 flex items-center justify-center rounded-lg shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5E7A]/40"
-                          >
-                            <span
-                              className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
-                                todo.isCompleted
-                                  ? 'bg-[#18222F] border-[#18222F] text-white'
-                                  : 'border-[#8A96A4] bg-white hover:border-[#18222F]'
-                              }`}
-                            >
-                              {todo.isCompleted && <Check size={12} strokeWidth={2.75} />}
-                            </span>
-                          </button>
-
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`text-[15px] leading-snug ${
-                                todo.isCompleted
-                                  ? 'line-through text-[#8D99A6]'
-                                  : 'text-[#17212B]'
-                              }`}
-                            >
-                              {todo.title}
-                            </p>
-                            <p className="text-xs text-[#73808E] mt-0.5 truncate">
-                              {list?.name || 'Personal'}
-                              {todo.scheduledTime && (
-                                <>
-                                  <span aria-hidden="true" className="mx-1.5 text-[#BCC5D0]">
-                                    ·
-                                  </span>
-                                  <span className="font-mono tabular-nums">
-                                    {formatTime12h(todo.scheduledTime)}
-                                  </span>
-                                </>
-                              )}
-                              {todo.recurrence && todo.recurrence !== 'none' && (
-                                <>
-                                  <span aria-hidden="true" className="mx-1.5 text-[#BCC5D0]">
-                                    ·
-                                  </span>
-                                  <span>{getRecurrenceLabel(todo.recurrence)}</span>
-                                </>
-                              )}
-                              {todo.priority === 'high' && (
-                                <>
-                                  <span aria-hidden="true" className="mx-1.5 text-[#BCC5D0]">
-                                    ·
-                                  </span>
-                                  <span className="text-[#A65338] font-medium">
-                                    {getPriorityLabel(todo.priority)}
-                                  </span>
-                                </>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onEditTodo(todo)}
-                            aria-label={`Edit "${todo.title}"`}
-                            className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#17212B] hover:bg-[#EFF2F6]"
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteTodo(todo.id)}
-                            aria-label={`Delete "${todo.title}"`}
-                            className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#B4434E] hover:bg-[#FBF1F2]"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-
-              {lowEnergyMode && deferredTodos.length > 0 && (
-                <div className="mt-2 pt-2 border-t border-[#F2F5F8]">
-                  <button
-                    type="button"
-                    onClick={() => setShowDeferredTodos((v) => !v)}
-                    className="text-xs text-[#647281] hover:text-[#17212B] hover:underline"
-                  >
-                    {showDeferredTodos
-                      ? 'Hide deferred errands'
-                      : `Show ${deferredTodos.length} deferred errand${deferredTodos.length === 1 ? '' : 's'}`}
-                  </button>
-                  {showDeferredTodos && (
-                    <ul className="mt-2 space-y-1.5">
-                      {deferredTodos.map((t) => (
-                        <li
-                          key={t.id}
-                          className="flex items-center justify-between gap-2 text-xs text-[#647281] py-1"
-                        >
-                          <span className="truncate">{t.title}</span>
-                          <button
-                            type="button"
-                            onClick={() => toggleTodoCompletion(t.id)}
-                            className="text-[#2F5E7A] hover:underline whitespace-nowrap"
-                          >
-                            Mark done
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </section>
-
-            {/* 3. TODAY'S SCHEDULE (Unified chronological timeline) */}
-            <section
-              aria-labelledby="today-schedule-heading"
-              className="pt-6 border-t border-[#E8ECF1]"
+            <button
+              type="button"
+              onClick={onNavigateCalendar}
+              className="min-w-0 rounded-2xl bg-white border border-[#E4E8EE] px-3.5 py-3 text-left hover:border-[#CBD4DF] transition-colors flex items-center justify-between gap-2"
             >
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <h2
-                  id="today-schedule-heading"
-                  className="text-base font-semibold text-[#17212B]"
-                >
-                  Today&apos;s schedule
-                </h2>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onOpenNewEvent(selectedDate)}
-                    className="text-xs font-medium text-[#18222F] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Plus size={13} />
-                    <span>Add event</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onNavigateCalendar}
-                    className="text-xs font-medium text-[#2F5E7A] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Calendar size={13} />
-                    <span>Full calendar</span>
-                  </button>
-                </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#17212B] flex items-center gap-1.5">
+                  <Calendar size={14} className="text-[#2E9A74] shrink-0" />
+                  <span>Schedule</span>
+                </p>
+                <p className="text-[11px] text-[#647281] truncate mt-0.5">
+                  {calendarSummaryForDate.next
+                    ? `${formatTime12h(calendarSummaryForDate.next.time)} · ${calendarSummaryForDate.next.title}`
+                    : 'Open day'}
+                </p>
               </div>
-
-              {scheduleEntries.length === 0 ? (
-                <div className="py-4 text-xs text-[#6B7785] flex flex-wrap items-center justify-between gap-2">
-                  <span>No time slots set for this day yet.</span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenNewEvent(selectedDate)}
-                    className="font-medium text-[#2F5E7A] hover:underline"
-                  >
-                    Add an event at a specific time →
-                  </button>
-                </div>
-              ) : (
-                <ul className="divide-y divide-[#F2F5F8]">
-                  {scheduleEntries.map((item) => (
-                    <li
-                      key={item.id}
-                      className="py-3 flex items-start gap-4 hover:bg-[#FAFBFD] -mx-2 px-2 rounded-xl transition-colors"
-                    >
-                      <span className="w-20 shrink-0 text-xs font-mono tabular-nums text-[#5B6775] pt-0.5">
-                        {formatTime12h(item.time)}
-                        {item.endTime && (
-                          <span className="block text-[10px] text-[#8A96A4]">
-                            – {formatTime12h(item.endTime)}
-                          </span>
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (item.event) onEditEvent(item.event);
-                          else if (item.goal) onEditDaily(item.goal);
-                          else if (item.todo) onEditTodo(item.todo);
-                        }}
-                        className="flex-1 min-w-0 text-left"
-                      >
-                        <p
-                          className={`text-sm font-semibold leading-snug ${
-                            item.isCompleted
-                              ? 'line-through text-[#8D99A6]'
-                              : 'text-[#17212B]'
-                          }`}
-                        >
-                          {item.title}
-                        </p>
-                        <p className="text-xs text-[#647281] mt-0.5 inline-flex items-center gap-1.5">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: item.colorHex }}
-                            aria-hidden="true"
-                          />
-                          <span>{item.subtitle}</span>
-                          {item.hasReminder && (
-                            <>
-                              <span aria-hidden="true" className="text-[#BCC5D0]">
-                                ·
-                              </span>
-                              <Bell size={11} className="text-[#5B6775]" />
-                            </>
-                          )}
-                        </p>
-                      </button>
-                      {!item.isCompleted && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onStartFocus({
-                              id: item.goal?.id || item.todo?.id || item.event?.id || item.id,
-                              kind: item.kind,
-                              title: item.title,
-                              subtitle: item.subtitle,
-                              colorHex: item.colorHex,
-                              pillarId: item.pillarId,
-                              defaultMinutes: item.goal?.durationMinutes || item.todo?.durationMinutes || 25,
-                            })
-                          }
-                          aria-label={`Focus on "${item.title}"`}
-                          title="Start Calm Focus Timer"
-                          className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#94A0AD] hover:text-[#2E9A74] hover:bg-[#EEF6F2] transition-colors shrink-0"
-                        >
-                          <Timer size={14} />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            {/* 4. DAILY EVENING REFLECTION (2-minute local journal) */}
-            <section
-              aria-labelledby="daily-reflection-heading"
-              className="pt-6 border-t border-[#E8ECF1]"
-            >
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div className="flex items-center gap-2">
-                  <BookOpen size={15} className="text-[#5B6775]" />
-                  <h2
-                    id="daily-reflection-heading"
-                    className="text-base font-semibold text-[#17212B]"
-                  >
-                    Daily reflection
-                  </h2>
-                </div>
-                <span className="text-xs text-[#6B7785]">
-                  {reflectionSavedFeedback
-                    ? 'Saved on this device'
-                    : existingReflection
-                      ? 'Logged for this day'
-                      : '2-minute check-in'}
-                </span>
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!reflectionNote.trim()) return;
-                  saveReflection(selectedDate, reflectionNote, reflectionMood);
-                  setReflectionSavedFeedback(true);
-                }}
-                className="space-y-3"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-[#647281] mr-1">How did today feel?</span>
-                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#ECEFF3] rounded-xl">
-                    {REFLECTION_MOODS.map((m) => (
-                      <button
-                        key={m.value}
-                        type="button"
-                        onClick={() => {
-                          setReflectionMood(m.value);
-                          setReflectionSavedFeedback(false);
-                        }}
-                        className={`min-h-[32px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                          reflectionMood === m.value
-                            ? 'bg-white text-[#17212B] shadow-2xs'
-                            : 'text-[#5B6775] hover:text-[#17212B]'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <textarea
-                  rows={2}
-                  value={reflectionNote}
-                  onChange={(e) => {
-                    setReflectionNote(e.target.value);
-                    setReflectionSavedFeedback(false);
-                  }}
-                  placeholder="What felt meaningful today? One small win, lesson, or moment of gratitude…"
-                  className="w-full rounded-xl border border-[#DCE2EA] bg-white px-3.5 py-2.5 text-sm text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/25 focus:border-[#2F5E7A]"
-                />
-
-                <div className="flex items-center justify-between gap-2">
-                  {existingReflection ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deleteReflection(selectedDate);
-                        setReflectionNote('');
-                        setReflectionSavedFeedback(false);
-                      }}
-                      className="text-xs text-[#73808E] hover:text-[#B4434E]"
-                    >
-                      Clear entry
-                    </button>
-                  ) : (
-                    <span className="text-xs text-[#7B8794]">
-                      Surfaced in your Weekly &amp; Monthly Reviews
-                    </span>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={!reflectionNote.trim()}
-                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 transition-colors whitespace-nowrap"
-                  >
-                    {existingReflection ? 'Update reflection' : 'Save reflection'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Tomorrow Planning (lightweight evening cue) */}
-              <div className="mt-5 pt-4 border-t border-[#EFF2F6]">
-                <button
-                  type="button"
-                  onClick={() => setTomorrowPlanOpen((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-[#2F5E7A] hover:text-[#17212B]"
-                >
-                  <span>
-                    Plan tomorrow ({formatShortDate(tomorrowKey)}) · {tomorrowGoals.length} queued
-                  </span>
-                  <ChevronRight
-                    size={14}
-                    className={`transition-transform ${tomorrowPlanOpen ? 'rotate-90' : ''}`}
-                  />
-                </button>
-
-                {tomorrowPlanOpen && (
-                  <div className="mt-3 space-y-2.5">
-                    {tomorrowGoals.length > 0 && (
-                      <ul className="space-y-1.5">
-                        {tomorrowGoals.slice(0, 5).map((entry) => (
-                          <li
-                            key={entry.daily.id}
-                            className="flex items-center gap-2 text-xs text-[#2A3745]"
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: entry.pillar.colorHex }}
-                            />
-                            <span className="truncate flex-1">{entry.daily.title}</span>
-                            <span className="text-[11px] text-[#7B8794] shrink-0">
-                              {entry.pillar.name}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                    {data.weeklyGoals.length > 0 && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          if (!tomorrowGoalTitle.trim() || !tomorrowWeeklyId) return;
-                          addDailyGoal({
-                            title: tomorrowGoalTitle.trim(),
-                            scheduledDate: tomorrowKey,
-                            energyLevel: 'medium',
-                            weeklyGoalId: tomorrowWeeklyId,
-                          });
-                          setTomorrowGoalTitle('');
-                        }}
-                        className="flex flex-col sm:flex-row gap-2 pt-1"
-                      >
-                        <input
-                          type="text"
-                          value={tomorrowGoalTitle}
-                          onChange={(e) => setTomorrowGoalTitle(e.target.value)}
-                          placeholder="Add one calm step for tomorrow…"
-                          className="flex-1 min-h-[38px] rounded-xl border border-[#DCE2EA] bg-white px-3 py-1.5 text-xs text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/25"
-                        />
-                        <select
-                          aria-label="Weekly focus for tomorrow"
-                          value={tomorrowWeeklyId}
-                          onChange={(e) => setTomorrowWeeklyId(e.target.value)}
-                          className="sm:w-44 min-h-[38px] rounded-xl border border-[#DCE2EA] bg-white px-2.5 py-1.5 text-xs text-[#354250]"
-                        >
-                          {data.weeklyGoals.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.title}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="submit"
-                          disabled={!tomorrowGoalTitle.trim()}
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 whitespace-nowrap"
-                        >
-                          Queue
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                )}
-              </div>
-            </section>
+              <ChevronRight size={15} className="text-[#94A0AD] shrink-0" />
+            </button>
           </div>
         </div>
 
-        {/* Right Contextual Rail: Voice Triage + Compass Pulse + Check-In Nudge */}
-        <aside className="lg:col-span-4 space-y-5">
-          {/* Voice Triage Tray */}
+        {/* Right / Secondary Column: Voice Triage + Collapsible Commitments & Evening Reflection */}
+        <aside className="lg:col-span-4 space-y-3.5">
+          {/* Voice Triage Tray (only shown when unfiled notes exist) */}
           {data.voiceTriage.length > 0 && (
             <section
               aria-label="Voice Capture Triage Tray"
               className="rounded-2xl bg-white border border-[#E4E8EE] overflow-hidden"
             >
-              <div className="px-5 py-3.5 border-b border-[#EFF2F6] flex items-center justify-between gap-2">
+              <div className="px-4 py-3 border-b border-[#EFF2F6] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Mic size={14} className="text-[#2F5E7A] shrink-0" />
-                  <h2 className="text-sm font-semibold text-[#17212B] truncate">
-                    Voice Triage
-                  </h2>
+                  <h2 className="text-sm font-semibold text-[#17212B] truncate">Voice Triage</h2>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-[#6B7785] shrink-0">
                   {data.voiceTriage.length} awaiting
@@ -1524,7 +939,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
               <ul className="divide-y divide-[#F0F3F7]">
                 {data.voiceTriage.map((item) => (
-                  <li key={item.id} className="px-5 py-3.5">
+                  <li key={item.id} className="px-4 py-3">
                     <p className="text-sm text-[#17212B] leading-snug">“{item.transcript}”</p>
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <button
@@ -1549,136 +964,293 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </section>
           )}
 
-          {/* Personal Commitments (Identity Principles — calm, zero streak guilt) */}
+          {/* Personal Commitments (Collapsible drawer on mobile; clean compact card) */}
           {data.commitments.length > 0 && (
             <section
               aria-label="Personal Commitments"
-              className="rounded-2xl bg-white border border-[#E4E8EE] p-5"
+              className="rounded-2xl bg-white border border-[#E4E8EE] overflow-hidden"
             >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <h2 className="text-sm font-semibold text-[#17212B] flex items-center gap-1.5">
-                  <Compass size={14} className="text-[#7C5891]" />
-                  <span>Personal Commitments</span>
-                </h2>
-                <span className="text-xs font-mono tabular-nums text-[#6B7785]">
-                  {data.commitments.filter((c) => c.honoredDates.includes(selectedDate)).length}/
-                  {data.commitments.length}
+              <button
+                type="button"
+                onClick={() => setCommitmentsOpen((v) => !v)}
+                aria-expanded={commitmentsOpen}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#FAFBFD] transition-colors"
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold text-[#17212B] min-w-0">
+                  <Compass size={15} className="text-[#7C5891] shrink-0" />
+                  <span className="truncate">Personal Commitments</span>
                 </span>
-              </div>
-              <p className="text-[11px] text-[#73808E] mb-3.5">
-                How you choose to show up · tap to mark honored
-              </p>
+                <span className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-[#6B7785] shrink-0">
+                  <span>
+                    {honoredCommitmentsCount}/{data.commitments.length}
+                  </span>
+                  <ChevronDown
+                    size={15}
+                    className={`transition-transform duration-150 ${
+                      commitmentsOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
 
-              <ul className="space-y-2.5">
-                {data.commitments.map((c) => {
-                  const pillar = pillarMap.get(c.pillarId);
-                  const honored = c.honoredDates.includes(selectedDate);
-                  const accent = pillar?.colorHex || '#7C5891';
-                  return (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        onClick={() => toggleCommitmentHonored(c.id, selectedDate)}
-                        className="w-full text-left flex items-start gap-2.5 py-1 group"
-                      >
-                        <span
-                          className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                            honored ? 'border-transparent text-white' : 'border-[#BCC5D0] bg-white'
-                          }`}
-                          style={honored ? { backgroundColor: accent } : undefined}
-                        >
-                          {honored && <Check size={10} strokeWidth={2.75} />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs leading-snug ${
-                              honored ? 'text-[#5B6775]' : 'text-[#1F2B38] font-medium'
-                            }`}
+              {commitmentsOpen && (
+                <div className="px-4 pb-4 pt-1 border-t border-[#F0F3F7]">
+                  <p className="text-[11px] text-[#73808E] mb-3">
+                    How you choose to show up · tap to mark honored
+                  </p>
+                  <ul className="space-y-2.5">
+                    {data.commitments.map((c) => {
+                      const pillar = pillarMap.get(c.pillarId);
+                      const honored = c.honoredDates.includes(selectedDate);
+                      const accent = pillar?.colorHex || '#7C5891';
+                      return (
+                        <li key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => toggleCommitmentHonored(c.id, selectedDate)}
+                            className="w-full text-left flex items-start gap-2.5 py-1"
                           >
-                            {c.title}
-                          </p>
-                          {pillar && (
-                            <p className="text-[11px] mt-0.5" style={{ color: accent }}>
-                              {pillar.name}
-                            </p>
-                          )}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                            <span
+                              className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                                honored
+                                  ? 'border-transparent text-white'
+                                  : 'border-[#BCC5D0] bg-white'
+                              }`}
+                              style={honored ? { backgroundColor: accent } : undefined}
+                            >
+                              {honored && <Check size={10} strokeWidth={2.75} />}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className={`text-xs leading-snug ${
+                                  honored ? 'text-[#5B6775]' : 'text-[#1F2B38] font-medium'
+                                }`}
+                              >
+                                {c.title}
+                              </p>
+                              {pillar && (
+                                <p className="text-[11px] mt-0.5" style={{ color: accent }}>
+                                  {pillar.name}
+                                </p>
+                              )}
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </section>
           )}
 
-          {/* Life Compass Pulse (Strictly tracks strategic goal progress — unaffected by To-Dos) */}
-          <div className="rounded-2xl bg-white border border-[#E4E8EE] p-5">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <h2 className="text-sm font-semibold text-[#17212B]">Life Compass Pulse</h2>
-              <button
-                type="button"
-                onClick={() => onInspectInCompass(pillarBalances[0]?.pillar.id || '')}
-                className="text-xs font-medium text-[#2F5E7A] hover:underline inline-flex items-center gap-0.5 whitespace-nowrap"
-              >
-                <span>Compass</span>
-                <ChevronRight size={14} />
-              </button>
-            </div>
-            <p className="text-[11px] text-[#73808E] mb-4">
-              Tracks aligned goals only · independent to-dos stay separate
-            </p>
+          {/* Daily Evening Reflection & Tomorrow Planning (Collapsible drawer) */}
+          <section
+            aria-labelledby="daily-reflection-heading"
+            className="rounded-2xl bg-white border border-[#E4E8EE] overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => setReflectionOpen((v) => !v)}
+              aria-expanded={reflectionOpen}
+              className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#FAFBFD] transition-colors"
+            >
+              <span className="flex items-center gap-2 text-sm font-semibold text-[#17212B] min-w-0">
+                <BookOpen size={15} className="text-[#5B6775] shrink-0" />
+                <span id="daily-reflection-heading" className="truncate">
+                  Daily reflection
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5 text-xs text-[#6B7785] shrink-0">
+                <span>
+                  {reflectionSavedFeedback
+                    ? 'Saved'
+                    : existingReflection
+                      ? 'Logged'
+                      : 'Evening check-in'}
+                </span>
+                <ChevronDown
+                  size={15}
+                  className={`transition-transform duration-150 ${
+                    reflectionOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </span>
+            </button>
 
-            <ul className="space-y-3.5">
-              {pillarBalances.map((summary) => (
-                <li key={summary.pillar.id}>
+            {reflectionOpen && (
+              <div className="px-4 pb-4 pt-3 border-t border-[#F0F3F7] space-y-4">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!reflectionNote.trim()) return;
+                    saveReflection(selectedDate, reflectionNote, reflectionMood);
+                    setReflectionSavedFeedback(true);
+                  }}
+                  className="space-y-3"
+                >
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#ECEFF3] rounded-xl">
+                    {REFLECTION_MOODS.map((m) => (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => {
+                          setReflectionMood(m.value);
+                          setReflectionSavedFeedback(false);
+                        }}
+                        className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
+                          reflectionMood === m.value
+                            ? 'bg-white text-[#17212B] shadow-2xs'
+                            : 'text-[#5B6775] hover:text-[#17212B]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={reflectionNote}
+                    onChange={(e) => {
+                      setReflectionNote(e.target.value);
+                      setReflectionSavedFeedback(false);
+                    }}
+                    placeholder="One small win, lesson, or moment of gratitude…"
+                    className="w-full rounded-xl border border-[#DCE2EA] bg-white px-3 py-2 text-sm text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/25 focus:border-[#2F5E7A]"
+                  />
+
+                  <div className="flex items-center justify-between gap-2">
+                    {existingReflection ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteReflection(selectedDate);
+                          setReflectionNote('');
+                          setReflectionSavedFeedback(false);
+                        }}
+                        className="text-xs text-[#73808E] hover:text-[#B4434E]"
+                      >
+                        Clear
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-[#7B8794]">Saved locally</span>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={!reflectionNote.trim()}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 transition-colors"
+                    >
+                      {existingReflection ? 'Update' : 'Save'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Tomorrow Planning */}
+                <div className="pt-3 border-t border-[#EFF2F6]">
                   <button
                     type="button"
-                    onClick={() => onInspectInCompass(summary.pillar.id)}
-                    className="w-full text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5E7A]/40 rounded-lg"
+                    onClick={() => setTomorrowPlanOpen((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-[#2F5E7A] hover:text-[#17212B]"
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-[#1F2B38] group-hover:text-[#2F5E7A] transition-colors truncate">
-                        {summary.pillar.name}
-                      </span>
-                      <span className="font-mono tabular-nums text-[#677483] shrink-0">
-                        {summary.weekCompleted}/{summary.weekTotal} wk
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 bg-[#EFF2F6] rounded-full mt-1.5 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${Math.max(summary.weekTotal > 0 ? Math.round(summary.weekRatio * 100) : 0, summary.weekCompleted > 0 ? 8 : 0)}%`,
-                          backgroundColor: summary.pillar.colorHex,
-                        }}
-                      />
-                    </div>
-                    <p className="text-[11px] text-[#73808E] mt-1">{summary.statusNote}</p>
+                    <span>
+                      Plan tomorrow ({formatShortDate(tomorrowKey)}) · {tomorrowGoals.length}
+                    </span>
+                    <ChevronRight
+                      size={14}
+                      className={`transition-transform ${tomorrowPlanOpen ? 'rotate-90' : ''}`}
+                    />
                   </button>
-                </li>
-              ))}
-            </ul>
-          </div>
 
-          {/* Gentle Weekly Check-In Nudge */}
+                  {tomorrowPlanOpen && (
+                    <div className="mt-2.5 space-y-2.5">
+                      {tomorrowGoals.length > 0 && (
+                        <ul className="space-y-1.5">
+                          {tomorrowGoals.slice(0, 5).map((entry) => (
+                            <li
+                              key={entry.daily.id}
+                              className="flex items-center gap-2 text-xs text-[#2A3745]"
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: entry.pillar.colorHex }}
+                              />
+                              <span className="truncate flex-1">{entry.daily.title}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {data.weeklyGoals.length > 0 && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!tomorrowGoalTitle.trim() || !tomorrowWeeklyId) return;
+                            addDailyGoal({
+                              title: tomorrowGoalTitle.trim(),
+                              scheduledDate: tomorrowKey,
+                              energyLevel: 'medium',
+                              weeklyGoalId: tomorrowWeeklyId,
+                            });
+                            setTomorrowGoalTitle('');
+                          }}
+                          className="space-y-2"
+                        >
+                          <input
+                            type="text"
+                            value={tomorrowGoalTitle}
+                            onChange={(e) => setTomorrowGoalTitle(e.target.value)}
+                            placeholder="Add one calm step for tomorrow…"
+                            className="w-full min-h-[38px] rounded-xl border border-[#DCE2EA] bg-white px-3 py-1.5 text-xs text-[#17212B] placeholder:text-[#94A0AD] focus:outline-none focus:ring-2 focus:ring-[#2F5E7A]/25"
+                          />
+                          <div className="flex items-center gap-2">
+                            <select
+                              aria-label="Weekly focus for tomorrow"
+                              value={tomorrowWeeklyId}
+                              onChange={(e) => setTomorrowWeeklyId(e.target.value)}
+                              className="flex-1 min-w-0 min-h-[36px] rounded-xl border border-[#DCE2EA] bg-white px-2.5 py-1.5 text-xs text-[#354250]"
+                            >
+                              {data.weeklyGoals.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.title}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="submit"
+                              disabled={!tomorrowGoalTitle.trim()}
+                              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#18222F] text-white text-xs font-medium hover:bg-[#253447] disabled:opacity-40 shrink-0"
+                            >
+                              Queue
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Gentle Weekly Check-In Nudge (only shown when earlier unfinished goals exist) */}
           {unfinishedEarlierCount > 0 && (
-            <div className="rounded-2xl bg-white border border-[#E4E8EE] p-5">
-              <p className="text-sm font-semibold text-[#17212B]">
-                {unfinishedEarlierCount} earlier goal{unfinishedEarlierCount === 1 ? '' : 's'} ready
-                for review
-              </p>
-              <p className="text-xs text-[#647281] mt-1 leading-relaxed">
-                Roll unfinished steps forward or release them gently in your Weekly Check-In.
-              </p>
-              <button
-                type="button"
-                onClick={onNavigateReview}
-                className="mt-3 min-h-[38px] text-xs font-medium text-[#2F5E7A] hover:underline inline-flex items-center gap-1"
-              >
-                <span>Open Weekly Check-In</span>
-                <ArrowRight size={14} />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onNavigateReview}
+              className="w-full rounded-2xl bg-white border border-[#E4E8EE] px-4 py-3.5 text-left hover:border-[#CBD4DF] transition-colors flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#17212B]">
+                  {unfinishedEarlierCount} earlier goal{unfinishedEarlierCount === 1 ? '' : 's'} to
+                  review
+                </p>
+                <p className="text-[11px] text-[#647281] mt-0.5 truncate">
+                  Roll forward or release gently in Weekly Check-In
+                </p>
+              </div>
+              <ArrowRight size={15} className="text-[#2F5E7A] shrink-0" />
+            </button>
           )}
         </aside>
       </div>

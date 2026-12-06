@@ -28,6 +28,7 @@ interface CompassHierarchyViewProps {
   initialFocusWeeklyId?: string | null;
   onAddPillar: () => void;
   onOpenTemplates: () => void;
+  onOpenOnboarding: () => void;
   onEditPillar: (pillar: LifePillar) => void;
   onAddLongTerm: (pillarId: string) => void;
   onEditLongTerm: (goal: LongTermGoal) => void;
@@ -44,6 +45,7 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
   initialFocusWeeklyId,
   onAddPillar,
   onOpenTemplates,
+  onOpenOnboarding,
   onEditPillar,
   onAddLongTerm,
   onEditLongTerm,
@@ -158,22 +160,30 @@ export const CompassHierarchyView: React.FC<CompassHierarchyViewProps> = ({
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onOpenOnboarding}
+            className="min-h-[40px] px-3 py-2 rounded-xl bg-white border border-[#D8DFE8] text-[#17212B] text-xs sm:text-sm font-medium hover:bg-[#F5F7FA] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Compass size={14} className="text-[#7C5891]" />
+            <span>Guided Setup</span>
+          </button>
           <button
             type="button"
             onClick={onOpenTemplates}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white border border-[#D8DFE8] text-[#17212B] text-sm font-medium hover:bg-[#F5F7FA] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[40px] px-3 py-2 rounded-xl bg-white border border-[#D8DFE8] text-[#17212B] text-xs sm:text-sm font-medium hover:bg-[#F5F7FA] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <Sparkles size={15} className="text-[#2E9A74]" />
-            <span>Starter Templates</span>
+            <Sparkles size={14} className="text-[#2E9A74]" />
+            <span>Templates</span>
           </button>
           <button
             type="button"
             onClick={onAddPillar}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#18222F] text-white text-sm font-medium hover:bg-[#243245] transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#18222F] text-white text-xs sm:text-sm font-medium hover:bg-[#243245] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <Plus size={16} />
-            <span>New Life Pillar</span>
+            <Plus size={15} />
+            <span>New Pillar</span>
           </button>
         </div>
       </div>

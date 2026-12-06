@@ -467,7 +467,7 @@ export const PlanningReviewView: React.FC<PlanningReviewViewProps> = ({
 
         {/* Segmented Tab Switch */}
         <div
-          className="inline-flex flex-wrap items-center p-1 bg-[#ECEFF3] rounded-xl self-start sm:self-auto"
+          className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-[#ECEFF3] rounded-xl w-full sm:w-auto"
           role="tablist"
           aria-label="Review cycle"
         >
@@ -475,8 +475,8 @@ export const PlanningReviewView: React.FC<PlanningReviewViewProps> = ({
             [
               { id: 'weekly', label: 'Weekly' },
               { id: 'monthly', label: 'Monthly' },
-              { id: 'alignment', label: 'Alignment Report' },
-              { id: 'storage', label: 'Local Storage' },
+              { id: 'alignment', label: 'Alignment' },
+              { id: 'storage', label: 'Storage & Lock' },
             ] as const
           ).map((tab) => (
             <button
@@ -488,7 +488,7 @@ export const PlanningReviewView: React.FC<PlanningReviewViewProps> = ({
                 setActiveTab(tab.id);
                 setStatusMessage(null);
               }}
-              className={`px-3.5 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg transition-colors text-center whitespace-nowrap ${
                 activeTab === tab.id
                   ? 'bg-white text-[#17212B] shadow-xs'
                   : 'text-[#5B6775] hover:text-[#17212B]'

@@ -457,7 +457,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     key={cell.dateKey}
                     type="button"
                     onClick={() => onSelectDate(cell.dateKey)}
-                    className={`min-h-[78px] sm:min-h-[96px] p-1.5 sm:p-2 text-left flex flex-col justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F5E7A]/40 ${
+                    className={`min-w-0 overflow-hidden min-h-[72px] sm:min-h-[96px] p-1 sm:p-2 text-left flex flex-col justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F5E7A]/40 ${
                       isSelected
                         ? 'bg-[#F0F6FA]'
                         : cell.inCurrentMonth

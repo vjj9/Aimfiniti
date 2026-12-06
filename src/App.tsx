@@ -283,7 +283,7 @@ function AimfinitiShell() {
 
   return (
     <div
-      className={`min-h-screen transition-colors duration-300 ${
+      className={`min-h-screen w-full max-w-full overflow-x-clip transition-colors duration-300 ${
         lowEnergyMode ? 'bg-[#F2F6F4]' : 'bg-[#F6F7F9]'
       }`}
     >
@@ -428,7 +428,7 @@ function AimfinitiShell() {
         </aside>
 
         {/* Main Screen Viewport */}
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 overflow-x-clip">
           {activeTab === 'today' && (
             <TodayView
               selectedDate={selectedDate}
@@ -441,16 +441,9 @@ function AimfinitiShell() {
                 })
               }
               onEditDaily={(daily) => setEditorConfig({ kind: 'daily', existing: daily })}
-              onOpenNewTodo={(presetDate) =>
-                setTodoEditorConfig({ presetDate: presetDate || selectedDate })
-              }
-              onEditTodo={(todo) => setTodoEditorConfig({ existing: todo })}
-              onOpenNewEvent={(presetDate, presetTime) =>
-                setEventEditorConfig({ presetDate: presetDate || selectedDate, presetTime })
-              }
-              onEditEvent={(ev) => setEventEditorConfig({ existing: ev })}
               onStartFocus={setFocusSession}
               onOpenVoiceCapture={openVoiceCapture}
+              onOpenOnboarding={() => setOnboardingManualOpen(true)}
               onInspectInCompass={inspectInCompass}
               onNavigateTasks={() => setActiveTab('tasks')}
               onNavigateCalendar={() => setActiveTab('calendar')}
@@ -505,6 +498,7 @@ function AimfinitiShell() {
               initialFocusWeeklyId={compassFocusWeeklyId}
               onAddPillar={() => setEditorConfig({ kind: 'pillar' })}
               onOpenTemplates={() => setTemplatesModalOpen(true)}
+              onOpenOnboarding={() => setOnboardingManualOpen(true)}
               onEditPillar={(pillar) => setEditorConfig({ kind: 'pillar', existing: pillar })}
               onAddLongTerm={(pillarId) =>
                 setEditorConfig({ kind: 'longTerm', presetPillarId: pillarId })
